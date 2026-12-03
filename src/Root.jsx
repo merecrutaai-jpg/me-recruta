@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import App from './App'
 import Auth from './Auth'
+import ExtensionBanner from './ExtensionBanner'
 import { supabase, initStore } from './supabase'
 
 // Sem Supabase configurado (ex.: rodando local sem .env), o painel abre em modo local.
@@ -23,10 +24,17 @@ export default function Root() {
     initStore(userId).then(() => setReady(true)).catch(() => setErr('Não foi possível carregar seus dados. Verifique a conexão e recarregue.'))
   }, [userId])
 
-  if (!supabase) return ready ? <App /> : null
-  if (session === undefined) return null
-  if (!session) return <Auth />
-  if (err) return <p className="p-8 text-red-600">{err}</p>
-  if (!ready) return <p className="p-8 text-slate-500">Carregando seus dados…</p>
-  return <App key={userId} user={session.user} onSignOut={() => supabase.auth.signOut()} />
+  let page = null
+  if (!supabase) page = ready ? <App /> : null
+  else if (session === undefined) page = null
+  else if (!session) page = <Auth />
+  else if (err) page = <p className="p-8 text-red-600">{err}</p>
+  else if (!ready) page = <p className="p-8 text-slate-500">Carregando seus dados…</p>
+  else page = <App key={userId} user={session.user} onSignOut={() => supabase.auth.signOut()} />
+  return (
+    <>
+      <ExtensionBanner />
+      {page}
+    </>
+  )
 }

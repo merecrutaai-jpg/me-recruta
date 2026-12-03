@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "ext:store": "node scripts/pack-extension.mjs"
+    "ext:store": "node scripts/pack-extension.mjs",
+    "prebuild": "node scripts/pack-extension.mjs --domain me-recruta.pages.dev --keep-localhost --out public/downloads --name me-recruta-extensao.zip"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

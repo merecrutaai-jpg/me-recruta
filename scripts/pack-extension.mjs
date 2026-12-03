@@ -3,6 +3,7 @@
 //   --domain   domínio do painel hospedado (substitui localhost na ponte). Obrigatório para a loja.
 //   --version  versão publicada (precisa ser maior que a anterior a cada envio).
 //   --keep-localhost  mantém a ponte com localhost (só para testes).
+//   --out / --name    pasta e nome do zip (o build do site usa public/downloads).
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
@@ -24,7 +25,7 @@ const bridge = manifest.content_scripts.find((c) => c.js.includes('content/bridg
 if (args.domain) {
   const d = String(args.domain).replace(/^https?:\/\//, '').replace(/\/.*$/, '')
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d)) throw new Error('--domain inválido')
-  bridge.matches = [`https://${d}/*`, ...(args['keep-localhost'] ? bridge.matches : [])]
+  bridge.matches = [...new Set([`https://${d}/*`, ...(args["keep-localhost"] ? bridge.matches : [])])]
 } else if (!args['keep-localhost']) {
   console.warn('⚠  Sem --domain: o pacote mantém só localhost e não serve para usuários da loja.')
 }
@@ -74,7 +75,8 @@ const end = Buffer.alloc(22)
 end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10)
 end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16)
 
-mkdirSync('store', { recursive: true })
-const out = join('store', `me-recruta-extension-${manifest.version}.zip`)
+const outDir = args.out ? String(args.out) : 'store'
+mkdirSync(outDir, { recursive: true })
+const out = join(outDir, args.name ? String(args.name) : `me-recruta-extension-${manifest.version}.zip`)
 writeFileSync(out, Buffer.concat([...local, cd, end]))
 console.log(`✓ ${out} (${files.length} arquivos) — ponte: ${bridge.matches.join(', ')}`)
