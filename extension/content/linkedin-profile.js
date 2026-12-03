@@ -25,6 +25,7 @@ const ER_LI_HEADS = {
   skills: /^(competências|skills)(\s*\(\d+\))?$/i,
   certifications: /^(licenças e certificações|licenses (&|and) certifications)(\s*\(\d+\))?$/i,
   languages: /^(idiomas|languages)$/i,
+  featured: /^(em destaque|destaques|featured)$/i,
 }
 
 function erLiSections() {
@@ -73,7 +74,10 @@ async function erLinkedinSnapshot() {
 
   // Cartão do topo: primeira seção cujo h2 é o nome (igual ao <title>).
   const name = (document.title.replace(/^\(\d+\)\s*/, '').split('|')[0] || '').trim()
-  const topSec = [...document.querySelectorAll('main section')].find((s) => (s.querySelector('h2')?.textContent || '').trim() === name)
+  // O LinkedIn aninha seções: a de fora (com o mesmo h2) engloba a página toda. Usa a menor.
+  const topSec = [...document.querySelectorAll('main section')]
+    .filter((s) => (s.querySelector('h2')?.textContent || '').trim() === name)
+    .sort((a, b) => a.innerText.length - b.innerText.length)[0]
   const top = erLiLines(topSec)
   const headline = top[1] && top[1] !== name ? top[1] : ''
   const locLine = top.find((l, i) => i > 1 && /,/.test(l) && !/conex|seguidor|connection|follower/i.test(l)) || ''
@@ -85,7 +89,6 @@ async function erLinkedinSnapshot() {
   const slug = decodeURIComponent((location.pathname || '').split('/')[2] || '')
   const experience = body('experience')
   const education = body('education')
-  const skillsHead = secs.skills?.heading || ''
   return {
     url: `https://www.linkedin.com/in/${slug}/`,
     slug,
@@ -97,15 +100,14 @@ async function erLinkedinSnapshot() {
     // Selo na foto / cartão "Disponível para trabalhar" (não confundir com o botão "Disponível para").
     openToWork: Boolean(document.querySelector('img[alt*="OPEN_TO_WORK" i], img[alt*="OpenToWork" i]')) ||
       top.slice(0, 14).some((l) => /^(open to work|disponível para trabalhar|aberto a trabalho|#opentowork)$/i.test(l)),
-    // Publicação em destaque/atividade pedindo oportunidades (#OpenToWork no texto).
-    openToWorkMention: /#opentowork|procuro (uma )?(nova )?oportunidade|em busca de (uma )?(nova )?oportunidade/i.test(topText),
+    // Só a seção "Em destaque" (publicações fixadas no perfil); posts em Atividades não contam.
+    openToWorkMention: /#opentowork|procuro (uma )?(nova )?oportunidade|em busca de (uma )?(nova )?oportunidade/i.test(body('featured')),
     about: body('about'),
     experience,
     experienceCount: dateRanges(experience),
     education,
     educationCount: secs.education ? Math.max(1, dateRanges(education)) : 0,
     skills: body('skills').split('\n').filter((l) => !/número máximo|maximum number|^exibir tudo|^show all/i.test(l)).join('\n'),
-    skillsTotal: Number((skillsHead.match(/\((\d+)\)/) || [])[1] || 0),
     certifications: body('certifications'),
     languages: body('languages'),
     sectionsFound: Object.keys(secs),

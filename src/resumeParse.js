@@ -2,8 +2,9 @@
 // Só copia o que está escrito no currículo; não deduz nem inventa.
 const UFS = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ')
 const TITLE_WORDS = /\b(analista|assistente|auxiliar|atendente|coordenador[a]?|gerente|supervisor[a]?|desenvolvedor[a]?|programador[a]?|engenheir[oa]|t[ée]cnic[oa]|consultor[a]?|vendedor[a]?|representante|especialista|designer|operador[a]?|recepcionista|secret[áa]ri[oa]|estagi[áa]ri[oa]|jovem aprendiz|sdr|bdr|executiv[oa] de contas|customer success|suporte|administrativ[oa]|contador[a]?|professor[a]?|enfermeir[oa]|motorista|cozinheir[oa]|promotor[a]?|caixa|estoquista|comprador[a]?|l[íi]der|diretor[a]?|product manager|scrum master|marketing|financeir[oa]|rh|recursos humanos)\b/i
-const HEADERS = /^(resumo|perfil|objetivo|sobre( mim)?|experi[êe]ncias?( profissionais?)?|hist[óo]rico profissional|forma[çc][ãa]o( acad[êe]mica)?|educa[çc][ãa]o|escolaridade|cursos?( complementares)?|certifica[çc][õo]es|idiomas|habilidades|compet[êe]ncias|conhecimentos|skills|qualifica[çc][õo]es|informa[çc][õo]es adicionais|contato|dados pessoais|refer[êe]ncias)\s*:?$/i
-const SKILL_HEADERS = /^(habilidades|compet[êe]ncias|conhecimentos( t[ée]cnicos)?|skills|qualifica[çc][õo]es)\s*:?$/i
+const HEADERS = /^(resumo|perfil|objetivo|sobre( mim)?|experi[êe]ncias?( profissionais?)?|hist[óo]rico profissional|forma[çc][ãa]o( acad[êe]mica)?|educa[çc][ãa]o|escolaridade|cursos?( complementares)?|certifica[çc][õo]es|idiomas|habilidades|compet[êe]ncias|conhecimentos?( t[ée]cnicos?)?|skills|stack|tecnologias|ferramentas|qualifica[çc][õo]es|informa[çc][õo]es adicionais|contato|dados pessoais|refer[êe]ncias)\s*:?$/i
+const SKILL_HEADERS = /^(habilidades|compet[êe]ncias|conhecimentos?( t[ée]cnicos?)?|skills|qualifica[çc][õo]es|stack|tecnologias|ferramentas)\s*:?$/i
+export const isHeader = (s) => HEADERS.test(String(s || '').trim())
 
 const clean = (s) => s.replace(/\s+/g, ' ').trim()
 
@@ -32,8 +33,15 @@ export function parseResume(text) {
     const after = lines[objIdx].replace(/^objetivo( profissional)?\s*:?\s*/i, '') || lines[objIdx + 1] || ''
     if (after && after.length <= 80) out.roles = after.replace(/[.;]+$/, '')
   }
+  // "Engenheira de Software com experiência em..." → cargo antes de "com experiência".
   if (!out.roles) {
-    const top = lines.slice(0, 8).find((l) => TITLE_WORDS.test(l) && l.length <= 70 && !/@|\d{4}/.test(l))
+    for (const l of lines.slice(0, 10)) {
+      const m = l.match(/^([\p{L} ]{4,50}?)\s+(com|with)\s+(\d+\s+anos\s+de\s+|mais de \d+ anos de\s+)?(experi[êe]ncia|vivência|atuação|experience)/iu)
+      if (m && !isHeader(m[1])) { out.roles = clean(m[1]).replace(/^(sou|i am|atuo como)\s+/i, ''); break }
+    }
+  }
+  if (!out.roles) {
+    const top = lines.slice(0, 8).find((l) => TITLE_WORDS.test(l) && l.length <= 70 && !/@|\d{4}/.test(l) && !isHeader(l))
     if (top) out.roles = top.replace(/[|•·]+/g, ',').replace(/\s*,\s*/g, ', ').replace(/[.;]+$/, '')
   }
 
@@ -60,9 +68,11 @@ export function prefillFromResume(resume, prefs, skills) {
   const filled = []
   const next = { ...prefs }
   for (const [k, label] of [['name', 'Nome'], ['roles', 'Vaga de foco'], ['city', 'Cidade'], ['linkedinUrl', 'LinkedIn']]) {
-    if (!String(next[k] || '').trim() && p[k]) { next[k] = p[k]; filled.push(label) }
+    const cur = String(next[k] || '').trim()
+    if ((!cur || isHeader(cur)) && p[k]) { next[k] = p[k]; filled.push(label) } // título de seção salvo por engano conta como vazio
   }
   next.prefilledAt = new Date().toISOString()
+  next.prefillVersion = 2
   const known = new Set([...skills.confirmed, ...skills.pending].map((s) => s.toLowerCase()))
   const add = p.skills.filter((s) => !known.has(s.toLowerCase()))
   if (add.length) filled.push(`${add.length} competência(s) do currículo`)

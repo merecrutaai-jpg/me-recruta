@@ -21,6 +21,7 @@
         const el = q(a.sel)
         if (!el) continue
         account = clean(a.attr === 'text' ? el.textContent : el.getAttribute(a.attr))
+        if (/^(conta|minha conta|account|my account|menu|perfil|profile|usuário|user)$/i.test(account)) account = ''
         if (account) break
       }
       return { logged: true, account }

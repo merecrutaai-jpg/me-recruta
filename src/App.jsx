@@ -49,12 +49,12 @@ export default function App({ user, onSignOut }) {
 
   // Pré-preenche as Configurações com o currículo (uma vez; só campos vazios).
   useEffect(() => {
-    if (!resume.trim() || prefs.prefilledAt) return
+    if (!resume.trim() || (prefs.prefilledAt && prefs.prefillVersion >= 2)) return
     const r = prefillFromResume(resume, prefs, skills)
     setPrefs({ ...r.prefs, prefilledFields: r.filled })
     setSkills(r.skills)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resume, prefs.prefilledAt])
+  }, [resume, prefs.prefilledAt, prefs.prefillVersion])
 
   const ready = resume.trim() || (prefs.linkedinUrl && prefs.linkedinHasHistory)
   if (!ready) return <Onboarding setResume={setResume} prefs={prefs} setPrefs={setPrefs} />

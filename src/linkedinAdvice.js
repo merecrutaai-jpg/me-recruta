@@ -25,7 +25,7 @@ export function linkedinAdvice(snap, { prefs, skills, resume }) {
   const resumeN = norm(resume)
 
   if (snap.openToWork) add('atencao', 'Selo “Open to Work” ativo', 'Pelas suas regras, o perfil não deve mostrar que está aberto a oportunidades. Desative em “Disponível para” → editar → excluir da visualização.')
-  else if (snap.openToWorkMention) add('atencao', 'Publicação em destaque pede oportunidades', 'Há um texto com #OpenToWork ou pedido de oportunidade no topo do perfil (destaques/atividades). Pelas suas regras, evite linguagem de urgência ou disponibilidade: considere tirar essa publicação dos destaques.')
+  else if (snap.openToWorkMention) add('atencao', 'Publicação em destaque pede oportunidades', 'Uma publicação fixada em “Em destaque” tem #OpenToWork ou pedido de oportunidade. Pelas suas regras, evite linguagem de urgência ou disponibilidade: considere tirá-la dos destaques.')
 
   if (!snap.hasPhoto) add('melhorar', 'Adicione uma foto profissional', 'Perfis com foto recebem mais visitas de recrutadores. Use fundo neutro e rosto visível.')
   else add('ok', 'Foto de perfil', 'Você tem foto no perfil.')
@@ -50,12 +50,8 @@ export function linkedinAdvice(snap, { prefs, skills, resume }) {
 
   const profileN = norm([snap.headline, snap.about, snap.experience, snap.skills, snap.certifications].join(' '))
   const missing = (skills?.confirmed || []).filter((s) => !profileN.includes(norm(s)))
-  const visible = (snap.skills || '').split('\n').filter(Boolean).length
-  const partial = snap.skillsTotal && snap.skillsTotal > visible
-  if (missing.length && partial) add('melhorar', 'Confira estas competências confirmadas', `${missing.slice(0, 12).join(', ')}${missing.length > 12 ? '…' : ''}. A página principal mostra só ${visible} das suas ${snap.skillsTotal} competências; confira em “Competências → Exibir tudo” se elas estão lá.${snap.skillsTotal >= 100 ? ' Você está no limite de 100: troque as que não têm a ver com a vaga.' : ''} Fixe no topo as 3 mais ligadas a “${focus || 'sua vaga'}”.`)
-  else if (missing.length) add('melhorar', 'Competências confirmadas que não aparecem no perfil', `${missing.slice(0, 12).join(', ')}${missing.length > 12 ? '…' : ''}. Adicione em “Competências” e fixe as 3 mais ligadas a “${focus || 'sua vaga'}”.`)
+  if (missing.length) add('melhorar', 'Confira estas competências confirmadas', `${missing.slice(0, 12).join(', ')}${missing.length > 12 ? '…' : ''}. Não aparecem na página principal do perfil (ela mostra só as competências em destaque). Confira em “Competências → Exibir tudo” e, se faltar alguma, adicione. Fixe no topo as 3 mais ligadas a “${focus || 'sua vaga'}”.`)
   else if ((skills?.confirmed || []).length) add('ok', 'Competências', 'As habilidades confirmadas aparecem no perfil.')
-  else if (snap.skillsTotal >= 100) add('melhorar', 'Competências no limite (100)', `Mantenha no topo as 3 mais ligadas a “${focus || 'sua vaga'}” e troque as que não têm relação com ela.`)
 
   if (!snap.location) add('melhorar', 'Localização vazia', prefs?.city ? `Informe “${prefs.city}”: recrutadores filtram candidatos por região.` : 'Informe sua cidade: recrutadores filtram por região.')
   if (snap.slug && !snap.customUrl) add('melhorar', 'URL do perfil com números', `Hoje: linkedin.com/in/${snap.slug}. Personalize para algo como seu nome (Perfil → Editar perfil público e URL).`)
