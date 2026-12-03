@@ -47,7 +47,7 @@ async function fetchProfile(platform) {
       pendingProfiles.delete(tab.id)
       try { await chrome.tabs.remove(tab.id) } catch { /* */ }
       resolve({ error: 'timeout' })
-    }, 30000)
+    }, 45000)
     pendingProfiles.set(tab.id, async (snap) => {
       clearTimeout(timer)
       pendingProfiles.delete(tab.id)

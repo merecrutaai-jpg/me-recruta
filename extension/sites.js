@@ -9,9 +9,12 @@ const ER_SITES = {
     checkUrl: 'https://www.linkedin.com/feed/',
     profileUrl: 'https://www.linkedin.com/in/me/',
     loginPath: /\/(login|authwall|signup|checkpoint\/lg|uas\/login)/i,
-    signedIn: ['#global-nav', 'nav.global-nav', '[data-test-global-nav]', 'img.global-nav__me-photo'],
+    // Layout dez/2026: cabeçalho sem ids; links de Mensagens/Notificações só existem logado.
+    signedIn: ['header a[href*="/messaging/"]', 'header a[href*="/notifications/"]', '#global-nav', 'img.global-nav__me-photo'],
     signedOut: ['form.login__form', 'a[href*="/login"][data-tracking-control-name*="guest"]', '.nav__button-secondary', 'input#username'],
     account: [
+      { sel: 'header [aria-label$=" Eu"]', attr: 'aria-label' },
+      { sel: 'header [aria-label$=" Me"]', attr: 'aria-label' },
       { sel: 'img.global-nav__me-photo', attr: 'alt' },
       { sel: '.global-nav__me img', attr: 'alt' },
       { sel: '.feed-identity-module__actor-meta a div', attr: 'text' },
