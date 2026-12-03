@@ -57,6 +57,84 @@ async function fetchProfile(platform) {
   })
 }
 
+// ---- Competências do LinkedIn: ler lista completa e aplicar mudanças aprovadas ----
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function waitTabComplete(tabId, timeout = 30000) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { chrome.tabs.onUpdated.removeListener(fn); resolve(false) }, timeout)
+    function fn(id, info) { if (id === tabId && info.status === 'complete') { clearTimeout(t); chrome.tabs.onUpdated.removeListener(fn); resolve(true) } }
+    chrome.tabs.onUpdated.addListener(fn)
+  })
+}
+
+async function goto(tabId, url) {
+  await chrome.tabs.update(tabId, { url })
+  await waitTabComplete(tabId)
+  await sleep(2500) // o LinkedIn termina de montar a página depois do "complete"
+}
+
+async function sendToTab(tabId, msg, tries = 6) {
+  for (let i = 0; i < tries; i++) {
+    try { const r = await chrome.tabs.sendMessage(tabId, msg); if (r) return r } catch { /* script ainda carregando */ }
+    await sleep(1500)
+  }
+  return { ok: false, error: 'a página do LinkedIn não respondeu' }
+}
+
+async function skillsBase() {
+  const snap = (await get('snapshots', {})).linkedin
+  return `https://www.linkedin.com/in/${snap?.slug || 'me'}/details/skills/`
+}
+
+async function readSkills() {
+  const tab = await chrome.tabs.create({ url: await skillsBase(), active: false })
+  try {
+    await waitTabComplete(tab.id); await sleep(2500)
+    const r = await sendToTab(tab.id, { type: 'liskills:read' })
+    if (r?.skills) {
+      const snapshots = await get('snapshots', {})
+      snapshots.linkedin = { ...(snapshots.linkedin || {}), skillsList: r.skills, skillsReadAt: new Date().toISOString() }
+      await set({ snapshots })
+    }
+    return r
+  } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+}
+
+// plan: { remove: [{name, editUrl}], add: [{name, roles?}] } — só o que o usuário aprovou.
+async function applySkills(plan) {
+  const ops = [...(plan.remove || []).map((s) => ({ kind: 'remove', ...s })), ...(plan.add || []).map((s) => ({ kind: 'add', ...s }))]
+  const job = { running: true, total: ops.length, done: 0, current: '', results: [], startedAt: new Date().toISOString() }
+  await set({ skillsJob: job })
+  const tab = await chrome.tabs.create({ url: await skillsBase(), active: false })
+  try {
+    await waitTabComplete(tab.id); await sleep(2000)
+    const base = await skillsBase()
+    for (const op of ops) {
+      job.current = `${op.kind === 'remove' ? 'Removendo' : 'Adicionando'} “${op.name}”`
+      await set({ skillsJob: { ...job } })
+      let r
+      if (op.kind === 'remove') {
+        if (!/\/details\/skills\/edit\/forms\/\d+/.test(op.editUrl || '')) r = { ok: false, error: 'link de edição inválido' }
+        else { await goto(tab.id, op.editUrl); r = await sendToTab(tab.id, { type: 'liskills:delete', name: op.name }) }
+      } else {
+        await goto(tab.id, `${base}edit/forms/new/`)
+        r = await sendToTab(tab.id, { type: 'liskills:add', name: op.name, roles: op.roles || [] })
+      }
+      job.done += 1
+      job.results.push({ kind: op.kind, name: op.name, ok: !!r?.ok, error: r?.error || '', picked: r?.picked || '' })
+      await set({ skillsJob: { ...job } })
+      await sleep(2500 + Math.random() * 1500) // ritmo humano, sem rajada
+    }
+  } finally {
+    try { await chrome.tabs.remove(tab.id) } catch { /* */ }
+    job.running = false; job.current = ''; job.finishedAt = new Date().toISOString()
+    await set({ skillsJob: { ...job } })
+  }
+  await readSkills() // atualiza a lista depois das mudanças
+  return job
+}
+
 async function checkAll(ids) {
   await set({ checking: true })
   try {
@@ -97,6 +175,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (st && st.logged === false) return { error: 'not_logged' }
         return fetchProfile(msg.platform)
       }
+      case 'skills:read': return readSkills()
+      case 'skills:apply': {
+        const cur = await get('skillsJob', null)
+        if (cur?.running) return { error: 'já existe um ajuste em andamento' }
+        applySkills(msg.plan) // segue em segundo plano; o painel acompanha pelo skillsJob
+        return { started: true }
+      }
+      case 'skillsjob:get': return get('skillsJob', null)
       case 'profile:set': await set({ profile: msg.profile, profileAt: new Date().toISOString() }); return true
       case 'profile:get': return get('profile', null)
       case 'job:save': {

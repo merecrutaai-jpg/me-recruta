@@ -2,7 +2,7 @@
 // Protocolo: página envia {source:'er-app', type, payload, reqId}; ponte responde
 // {source:'er-ext', type:'reply', reqId, data} e avisa mudanças com type:'changed'.
 ;(() => {
-  const ALLOWED = ['status:get', 'check:all', 'profile:set', 'jobs:get', 'jobs:remove', 'snapshot:get', 'profile:fetch']
+  const ALLOWED = ['status:get', 'check:all', 'profile:set', 'jobs:get', 'jobs:remove', 'snapshot:get', 'profile:fetch', 'skills:read', 'skills:apply', 'skillsjob:get']
   const post = (m) => window.postMessage({ source: 'er-ext', ...m }, location.origin)
 
   window.addEventListener('message', async (e) => {
@@ -17,7 +17,7 @@
   })
 
   chrome.storage.onChanged.addListener((changes) => {
-    if (changes.status || changes.jobs || changes.checking || changes.snapshots) {
+    if (changes.status || changes.jobs || changes.checking || changes.snapshots || changes.skillsJob) {
       post({ type: 'changed', keys: Object.keys(changes) })
     }
   })

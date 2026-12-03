@@ -7,6 +7,7 @@ export default function useExtension() {
   const [status, setStatus] = useState({})
   const [jobs, setJobs] = useState([])
   const [snapshots, setSnapshots] = useState({})
+  const [skillsJob, setSkillsJob] = useState(null)
   const pending = useRef(new Map())
   const seq = useRef(0)
 
@@ -18,7 +19,8 @@ export default function useExtension() {
   }), [])
 
   const refresh = useCallback(async () => {
-    const [s, j, sn] = await Promise.all([request('status:get'), request('jobs:get'), request('snapshot:get')])
+    const [s, j, sn, sj] = await Promise.all([request('status:get'), request('jobs:get'), request('snapshot:get'), request('skillsjob:get')])
+    setSkillsJob(sj || null)
     if (s) setStatus(s)
     if (Array.isArray(j)) setJobs(j)
     if (sn && typeof sn === 'object') setSnapshots(sn)
@@ -47,6 +49,9 @@ export default function useExtension() {
   return {
     installed, version, status, jobs, snapshots, refresh,
     fetchProfile: (platform) => request('profile:fetch', { platform }),
+    skillsJob,
+    readSkills: () => request('skills:read'),
+    applySkills: (plan) => request('skills:apply', { plan }),
     checkAll: () => request('check:all'),
     pushProfile: (profile) => request('profile:set', { profile }),
     removeJob: async (url) => { const j = await request('jobs:remove', { url }); if (Array.isArray(j)) setJobs(j) },

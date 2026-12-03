@@ -99,7 +99,7 @@ export default function App({ user, onSignOut }) {
       <main className="mx-auto max-w-6xl px-6 py-8">
         {tab === 'Painel' && (
           <>
-            <Dashboard progress={progress} apps={apps} skills={skills} ext={ext} prefs={prefs} resume={resume} goTo={setTab} />
+            <Dashboard progress={progress} apps={apps} skills={skills} setSkills={setSkills} ext={ext} prefs={prefs} resume={resume} goTo={setTab} />
             <div className="mt-10"><Search resume={resume} filters={filters} setFilters={setFilters} roles={roles} setRoles={setRoles} /></div>
           </>
         )}
@@ -114,7 +114,7 @@ export default function App({ user, onSignOut }) {
   )
 }
 
-function Dashboard({ progress, apps, skills, ext, prefs, resume, goTo }) {
+function Dashboard({ progress, apps, skills, setSkills, ext, prefs, resume, goTo }) {
   const [openId, setOpenId] = useState(null)
   const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
   // Status de login: só a extensão informa (ela lê a página de cada site no seu navegador).
@@ -183,7 +183,7 @@ function Dashboard({ progress, apps, skills, ext, prefs, resume, goTo }) {
       </div>
 
       {open && (
-        <PlatformDetail platform={open} status={statusOf(open.id)} ext={ext} prefs={prefs} skills={skills} resume={resume}
+        <PlatformDetail platform={open} status={statusOf(open.id)} ext={ext} prefs={prefs} skills={skills} setSkills={setSkills} resume={resume}
           onClose={() => setOpenId(null)} goTo={(t) => { setOpenId(null); goTo(t) }} />
       )}
     </div>

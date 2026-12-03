@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { linkedinAdvice, focusRole } from './linkedinAdvice'
+import SkillsPanel from './SkillsPanel'
 
 const LEVEL = {
   atencao: { label: 'Atenção', cls: 'border-red-200 bg-red-50', dot: 'bg-red-500' },
@@ -10,7 +11,7 @@ const LEVEL = {
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
 
 // Painel lateral do card: o que melhorar no perfil daquela plataforma, focado na vaga de foco.
-export default function PlatformDetail({ platform, status, ext, prefs, skills, resume, onClose, goTo }) {
+export default function PlatformDetail({ platform, status, ext, prefs, skills, setSkills, resume, onClose, goTo }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const focus = focusRole(prefs)
@@ -36,7 +37,7 @@ export default function PlatformDetail({ platform, status, ext, prefs, skills, r
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40" onClick={onClose}>
       <aside role="dialog" aria-modal="true" aria-label={`${platform.name}: o que melhorar`}
-        className="flex h-full w-full max-w-xl flex-col overflow-hidden bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        className="flex h-full w-full max-w-2xl flex-col overflow-hidden bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <header className="flex items-start justify-between gap-3 border-b border-slate-200 p-5">
           <div>
             <h2 className="text-lg font-bold">{platform.name}: o que melhorar</h2>
@@ -88,6 +89,7 @@ export default function PlatformDetail({ platform, status, ext, prefs, skills, r
                 ))}
               </ul>
               <p className="text-xs text-slate-400">As sugestões usam só o que está no seu currículo e nas habilidades confirmadas. Textos prontos para colar ficam na aba “Gerar perfis”.</p>
+              <SkillsPanel ext={ext} prefs={prefs} skills={skills} setSkills={setSkills} resume={resume} snap={snap} />
             </>
           )}
           {msg && <p className="text-amber-700">{msg}</p>}
