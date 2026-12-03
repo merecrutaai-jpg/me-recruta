@@ -33,16 +33,17 @@ export function parseResume(text) {
     const after = lines[objIdx].replace(/^objetivo( profissional)?\s*:?\s*/i, '') || lines[objIdx + 1] || ''
     if (after && after.length <= 80) out.roles = after.replace(/[.;]+$/, '')
   }
+  if (!out.roles) {
+    const top = lines.slice(0, 8).find((l) => TITLE_WORDS.test(l) && l.length <= 70 && !/@|\d{4}/.test(l) && !isHeader(l))
+    if (top) out.roles = top.replace(/[|•·]+/g, ',').replace(/\s*,\s*/g, ', ').replace(/[.;]+$/, '')
+  }
+
   // "Engenheira de Software com experiência em..." → cargo antes de "com experiência".
   if (!out.roles) {
     for (const l of lines.slice(0, 10)) {
       const m = l.match(/^([\p{L} ]{4,50}?)\s+(com|with)\s+(\d+\s+anos\s+de\s+|mais de \d+ anos de\s+)?(experi[êe]ncia|vivência|atuação|experience)/iu)
-      if (m && !isHeader(m[1])) { out.roles = clean(m[1]).replace(/^(sou|i am|atuo como)\s+/i, ''); break }
+      if (m && !isHeader(m[1]) && !/^(profissional|pessoa|candidat[oa]|algu[ée]m)$/i.test(clean(m[1]))) { out.roles = clean(m[1]).replace(/^(sou|i am|atuo como)\s+/i, ''); break }
     }
-  }
-  if (!out.roles) {
-    const top = lines.slice(0, 8).find((l) => TITLE_WORDS.test(l) && l.length <= 70 && !/@|\d{4}/.test(l) && !isHeader(l))
-    if (top) out.roles = top.replace(/[|•·]+/g, ',').replace(/\s*,\s*/g, ', ').replace(/[.;]+$/, '')
   }
 
   // Competências: itens listados sob o título da seção de habilidades.
