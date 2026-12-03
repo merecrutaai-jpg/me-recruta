@@ -36,6 +36,27 @@ async function checkOne(id) {
   })
 }
 
+// Abre o próprio perfil numa aba em segundo plano, espera o retrato e fecha.
+const pendingProfiles = new Map() // tabId -> resolve
+async function fetchProfile(platform) {
+  const site = ER_SITES[platform]
+  if (!site?.profileUrl) return null
+  const tab = await chrome.tabs.create({ url: site.profileUrl, active: false })
+  return new Promise((resolve) => {
+    const timer = setTimeout(async () => {
+      pendingProfiles.delete(tab.id)
+      try { await chrome.tabs.remove(tab.id) } catch { /* */ }
+      resolve({ error: 'timeout' })
+    }, 30000)
+    pendingProfiles.set(tab.id, async (snap) => {
+      clearTimeout(timer)
+      pendingProfiles.delete(tab.id)
+      try { await chrome.tabs.remove(tab.id) } catch { /* */ }
+      resolve(snap)
+    })
+  })
+}
+
 async function checkAll(ids) {
   await set({ checking: true })
   try {
@@ -62,6 +83,20 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       case 'status:get': return get('status', {})
       case 'check:all': return checkAll(msg.ids)
+      case 'snapshot:save': {
+        const snapshots = await get('snapshots', {})
+        snapshots[msg.platform] = msg.data
+        await set({ snapshots })
+        const p = sender.tab && pendingProfiles.get(sender.tab.id)
+        if (p) p(msg.data)
+        return true
+      }
+      case 'snapshot:get': return get('snapshots', {})
+      case 'profile:fetch': {
+        const st = (await get('status', {}))[msg.platform]
+        if (st && st.logged === false) return { error: 'not_logged' }
+        return fetchProfile(msg.platform)
+      }
       case 'profile:set': await set({ profile: msg.profile, profileAt: new Date().toISOString() }); return true
       case 'profile:get': return get('profile', null)
       case 'job:save': {

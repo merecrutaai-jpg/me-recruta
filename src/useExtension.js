@@ -6,6 +6,7 @@ export default function useExtension() {
   const [version, setVersion] = useState('')
   const [status, setStatus] = useState({})
   const [jobs, setJobs] = useState([])
+  const [snapshots, setSnapshots] = useState({})
   const pending = useRef(new Map())
   const seq = useRef(0)
 
@@ -17,9 +18,10 @@ export default function useExtension() {
   }), [])
 
   const refresh = useCallback(async () => {
-    const [s, j] = await Promise.all([request('status:get'), request('jobs:get')])
+    const [s, j, sn] = await Promise.all([request('status:get'), request('jobs:get'), request('snapshot:get')])
     if (s) setStatus(s)
     if (Array.isArray(j)) setJobs(j)
+    if (sn && typeof sn === 'object') setSnapshots(sn)
   }, [request])
 
   useEffect(() => {
@@ -43,7 +45,8 @@ export default function useExtension() {
   }, [refresh])
 
   return {
-    installed, version, status, jobs, refresh,
+    installed, version, status, jobs, snapshots, refresh,
+    fetchProfile: (platform) => request('profile:fetch', { platform }),
     checkAll: () => request('check:all'),
     pushProfile: (profile) => request('profile:set', { profile }),
     removeJob: async (url) => { const j = await request('jobs:remove', { url }); if (Array.isArray(j)) setJobs(j) },

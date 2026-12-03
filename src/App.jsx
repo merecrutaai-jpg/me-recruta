@@ -3,7 +3,8 @@ import { PLATFORMS, STATUS } from './platforms'
 import Generate from './Generate'
 import Onboarding from './Onboarding'
 import Search from './Search'
-import useSessions from './useSessions'
+import PlatformDetail from './PlatformDetail'
+import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
 import InstallExtension from './InstallExtension'
 import { FIELDS } from './Generate'
@@ -13,7 +14,6 @@ const TABS = ['Painel', 'Configurações', 'Plano por plataforma', 'Gerar perfis
 
 export default function App({ user, onSignOut }) {
   const [tab, setTab] = useState('Painel')
-  const [logins, setLogins] = useStored('er.logins', {})
   const [checks, setChecks] = useStored('er.checks', {})
   const [skills, setSkills] = useStored('er.skills', { confirmed: [], pending: [] })
   const [apps, setApps] = useStored('er.apps', [])
@@ -46,6 +46,15 @@ export default function App({ user, onSignOut }) {
     ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ext.installed, gen, prefs, skills.confirmed, resume])
+
+  // Pré-preenche as Configurações com o currículo (uma vez; só campos vazios).
+  useEffect(() => {
+    if (!resume.trim() || prefs.prefilledAt) return
+    const r = prefillFromResume(resume, prefs, skills)
+    setPrefs({ ...r.prefs, prefilledFields: r.filled })
+    setSkills(r.skills)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume, prefs.prefilledAt])
 
   const ready = resume.trim() || (prefs.linkedinUrl && prefs.linkedinHasHistory)
   if (!ready) return <Onboarding setResume={setResume} prefs={prefs} setPrefs={setPrefs} />
@@ -90,11 +99,11 @@ export default function App({ user, onSignOut }) {
       <main className="mx-auto max-w-6xl px-6 py-8">
         {tab === 'Painel' && (
           <>
-            <Dashboard logins={logins} setLogins={setLogins} progress={progress} apps={apps} skills={skills} ext={ext} />
+            <Dashboard progress={progress} apps={apps} skills={skills} ext={ext} prefs={prefs} resume={resume} goTo={setTab} />
             <div className="mt-10"><Search resume={resume} filters={filters} setFilters={setFilters} roles={roles} setRoles={setRoles} /></div>
           </>
         )}
-        {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} />}
+        {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} resume={resume} skills={skills} setSkills={setSkills} />}
         {tab === 'Plano por plataforma' && <Plan checks={checks} setChecks={setChecks} progress={progress} />}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
@@ -105,101 +114,78 @@ export default function App({ user, onSignOut }) {
   )
 }
 
-function Dashboard({ logins, setLogins, progress, apps, skills, ext }) {
-  const { sessions, available } = useSessions()
+function Dashboard({ progress, apps, skills, ext, prefs, resume, goTo }) {
+  const [openId, setOpenId] = useState(null)
   const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
+  // Status de login: só a extensão informa (ela lê a página de cada site no seu navegador).
   const statusOf = (id) => {
     const e = ext.installed ? ext.status[id] : null
-    if (e && e.logged != null) return { logged: !!e.logged, verified: true, by: 'extensão', account: e.account ? String(e.account) : '', when: e.checkedAt ? fmt(e.checkedAt) : '' }
-    const s = sessions[id]
-    if (s) return { logged: !!s.logged, verified: true, account: s.account ? String(s.account) : '', when: s.checkedAt ? fmt(s.checkedAt) : '', note: s.note ? String(s.note) : '' }
-    return { logged: !!logins[id], verified: false, when: logins[id] || '' }
+    if (!e || e.logged == null) return { known: false, logged: false }
+    return { known: true, logged: !!e.logged, account: e.account ? String(e.account) : '', when: e.checkedAt ? fmt(e.checkedAt) : '' }
   }
   const logged = PLATFORMS.filter((p) => statusOf(p.id).logged).length
+  const open = PLATFORMS.find((p) => p.id === openId)
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
-        <Stat label="Plataformas logadas" value={`${logged}/${PLATFORMS.length}`} />
+        <Stat label="Plataformas logadas" value={ext.installed ? `${logged}/${PLATFORMS.length}` : '–'} />
         <Stat label="Candidaturas registradas" value={apps.length} />
         <Stat label="Habilidades pendentes de confirmação" value={skills.pending.length} warn={skills.pending.length > 0} />
       </div>
 
       {ext.installed ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-          <span>Extensão Me Recruta conectada (v{ext.version}). O status abaixo vem do seu navegador.</span>
-          <button onClick={() => ext.checkAll()} className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white">Verificar agora</button>
+          <span>Extensão conectada (v{ext.version}). Clique em “Abrir login”, entre no site e o status atualiza sozinho aqui.</span>
+          <button onClick={() => ext.checkAll()} className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white">Verificar todas agora</button>
         </div>
       ) : (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
-          <p><strong className="text-slate-800">Instale a extensão Me Recruta</strong> para o painel saber em quais plataformas você está logado, mostrar a conta e preencher perfis com seus dados.</p>
+          <p><strong className="text-slate-800">Instale a extensão Me Recruta</strong> para o painel detectar sozinho em quais plataformas você está logado e analisar seus perfis.</p>
           <InstallExtension />
         </div>
       )}
-      {!ext.installed && (
-      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        O login é feito por você no navegador do app (Google ou e-mail). O agente confere cada site e mostra aqui a conta
-        conectada — peça no chat “verifique os logins” para atualizar. Este painel <strong>não guarda senhas</strong>.
-        {available === false && <span> Status verificado só aparece na versão publicada (claude.ai); aqui use “Já entrei”.</span>}
-      </div>
-      )}
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {PLATFORMS.map((p) => (
-          <div key={p.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-3">
-              <span className={`grid h-10 w-10 place-items-center rounded-lg font-bold text-white ${p.color}`}>
-                {p.name[0]}
-              </span>
-              <div className="flex-1">
-                <h2 className="font-semibold">{p.name}</h2>
-                {(() => {
-                  const st = statusOf(p.id)
-                  return (
+        {PLATFORMS.map((p) => {
+          const st = statusOf(p.id)
+          return (
+            <div key={p.id} className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-slate-400">
+              <button type="button" onClick={() => setOpenId(p.id)} className="flex flex-1 flex-col p-5 text-left" aria-label={`Ver análise do ${p.name}`}>
+                <div className="flex items-center gap-3">
+                  <span className={`grid h-10 w-10 place-items-center rounded-lg font-bold text-white ${p.color}`}>{p.name[0]}</span>
+                  <div className="flex-1">
+                    <h2 className="font-semibold">{p.name}</h2>
                     <div className="text-xs">
-                      <span className={`font-medium ${st.logged ? 'text-emerald-600' : 'text-slate-400'}`}>
-                        {st.logged ? `● Logado${st.account ? ` como ${st.account}` : ''}` : '○ Não logado'}
-                      </span>
-                      <div className="text-slate-400">
-                        {st.verified ? `Verificado pel${st.by === 'extensão' ? 'a extensão' : 'o agente'} ${st.when}` : st.logged ? `Marcado por você ${st.when}` : ''}
-                        {st.note ? ` · ${st.note}` : ''}
-                      </div>
+                      {!ext.installed ? <span className="text-slate-400">Instale a extensão para detectar o login</span>
+                        : !st.known ? <span className="text-amber-700">Ainda não verificado — abra o site</span>
+                        : st.logged ? <span className="font-medium text-emerald-600">● Logado{st.account ? ` como ${st.account}` : ''}</span>
+                        : <span className="text-slate-400">○ Não logado</span>}
+                      {st.known && <div className="text-slate-400">Detectado pela extensão · {st.when}</div>}
                     </div>
-                  )
-                })()}
-              </div>
-            </div>
-            <p className="mt-3 flex-1 text-sm text-slate-500">{p.focus}</p>
-            <div className="mt-4">
-              <div className="mb-1 flex justify-between text-xs text-slate-500">
-                <span>Perfil adaptado</span>
-                <span>{progress(p)}%</span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100">
-                <div className={`h-2 rounded-full ${p.color}`} style={{ width: `${progress(p)}%` }} />
-              </div>
-            </div>
-            <div className="mt-4 flex gap-2">
-              <a
-                href={p.loginUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="flex-1 rounded-lg bg-slate-900 px-3 py-2 text-center text-sm font-medium text-white hover:bg-slate-700"
-              >
-                Abrir login
-              </a>
-              <button
-                disabled={statusOf(p.id).verified}
-                onClick={() =>
-                  setLogins((l) => ({ ...l, [p.id]: l[p.id] ? null : new Date().toLocaleDateString('pt-BR') }))
-                }
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
-              >
-                {statusOf(p.id).verified ? 'Verificado' : logins[p.id] ? 'Desmarcar' : 'Já entrei'}
+                  </div>
+                </div>
+                <p className="mt-3 flex-1 text-sm text-slate-500">{p.focus}</p>
+                <div className="mt-4">
+                  <div className="mb-1 flex justify-between text-xs text-slate-500"><span>Perfil adaptado</span><span>{progress(p)}%</span></div>
+                  <div className="h-2 rounded-full bg-slate-100"><div className={`h-2 rounded-full ${p.color}`} style={{ width: `${progress(p)}%` }} /></div>
+                </div>
+                <span className="mt-4 text-sm font-medium text-sky-700">Ver o que melhorar →</span>
               </button>
+              <div className="border-t border-slate-100 p-3">
+                <a href={st.logged ? p.jobsUrl : p.loginUrl} target="_blank" rel="noreferrer"
+                  className="block rounded-lg bg-slate-900 px-3 py-2 text-center text-sm font-medium text-white hover:bg-slate-700">
+                  {st.logged ? `Abrir ${p.name}` : 'Abrir login'}
+                </a>
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
+
+      {open && (
+        <PlatformDetail platform={open} status={statusOf(open.id)} ext={ext} prefs={prefs} skills={skills} resume={resume}
+          onClose={() => setOpenId(null)} goTo={(t) => { setOpenId(null); goTo(t) }} />
+      )}
     </div>
   )
 }
@@ -434,7 +420,13 @@ function Resume({ resume, setResume, reset }) {
   )
 }
 
-function Prefs({ prefs, setPrefs, user, onSignOut }) {
+function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) {
+  const [fillMsg, setFillMsg] = useState('')
+  const refill = () => {
+    const r = prefillFromResume(resume, prefs, skills)
+    setPrefs({ ...r.prefs, prefilledFields: r.filled }); setSkills(r.skills)
+    setFillMsg(r.filled.length ? `Preenchido a partir do currículo: ${r.filled.join(', ')}.` : 'Nada novo para preencher: os campos já têm valor ou o currículo não traz essa informação.')
+  }
   const [confirmDel, setConfirmDel] = useState(false)
   const [delBusy, setDelBusy] = useState(false)
   const f = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900'
@@ -444,13 +436,23 @@ function Prefs({ prefs, setPrefs, user, onSignOut }) {
   )
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+        <span>
+          {fillMsg || (prefs.prefilledFields?.length
+            ? `Pré-preenchido com o seu currículo: ${prefs.prefilledFields.join(', ')}. Confira e ajuste.`
+            : 'Os campos são pré-preenchidos com o seu currículo. Confira e ajuste.')}
+        </span>
+        <button type="button" disabled={!resume?.trim()} onClick={refill}
+          className="rounded-lg border border-sky-300 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Preencher com base no currículo</button>
+      </div>
       <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2">
         {L({ label: 'Nome completo', children: <input className={f} value={prefs.name} onChange={set('name')} /> })}
         {L({ label: 'Fonte da verdade', children: (
           <select className={f} value={prefs.source} onChange={set('source')}>
             {['Currículo em anexo', 'LinkedIn', 'Site pessoal'].map((o) => <option key={o}>{o}</option>)}
           </select>) })}
-        {L({ label: 'Cargo(s) que busco', wide: true, children: <input className={f} placeholder="Ex.: Atendimento ao Cliente, SDR/BDR, Inside Sales" value={prefs.roles} onChange={set('roles')} /> })}
+        {L({ label: 'Vaga de foco (a primeira é a principal; separe outras por vírgula)', wide: true, children: <input className={f} placeholder="Ex.: Analista de Atendimento ao Cliente, Suporte" value={prefs.roles} onChange={set('roles')} /> })}
+        {L({ label: 'Perfil do LinkedIn', wide: true, children: <input className={f} placeholder="https://www.linkedin.com/in/seu-nome" value={prefs.linkedinUrl || ''} onChange={set('linkedinUrl')} /> })}
         {L({ label: 'Cidade para vaga presencial', children: <input className={f} placeholder="Cidade/UF" value={prefs.city} onChange={set('city')} /> })}
         {L({ label: 'Aceita remoto?', children: (
           <select className={f} value={prefs.remote} onChange={set('remote')}><option>sim</option><option>não</option></select>) })}

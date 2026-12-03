@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Me Recruta — Copiloto",
   "short_name": "Me Recruta",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Mostra em quais plataformas de vagas você está logado e ajuda a preencher perfis e candidaturas com seus próprios dados.",
   "icons": {
     "16": "icons/icon16.png",
@@ -45,6 +45,7 @@
       ],
       "js": [
         "sites.js",
+        "content/linkedin-profile.js",
         "content/platform.js"
       ],
       "run_at": "document_idle"

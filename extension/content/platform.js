@@ -42,6 +42,23 @@
   const iv = setInterval(() => { report(); if (++tries > 10) clearInterval(iv) }, 1500)
   report()
 
+  // LinkedIn: ao abrir o PRÓPRIO perfil, guarda um retrato dele para a análise do painel.
+  if (id === 'linkedin') {
+    let sent = false
+    const tryProfile = () => {
+      if (sent || !erLinkedinIsProfilePage() || !erLinkedinIsOwnProfile()) return
+      const snap = erLinkedinSnapshot()
+      if (!snap.headline && !snap.about && !snap.experience) return // página ainda carregando
+      sent = true
+      send({ type: 'snapshot:save', platform: 'linkedin', data: snap })
+    }
+    let n = 0
+    const piv = setInterval(() => { tryProfile(); if (sent || ++n > 12) clearInterval(piv) }, 1500)
+    // SPA: ao navegar para outra página do LinkedIn, tenta de novo
+    let lastPath = location.pathname
+    setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; sent = false; n = 0; tryProfile() } }, 2000)
+  }
+
   // ---------- Painel ----------
   let lastField = null
   document.addEventListener('focusin', (e) => {

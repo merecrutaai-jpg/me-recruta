@@ -7,6 +7,7 @@ const ER_SITES = {
     name: 'LinkedIn',
     hosts: ['linkedin.com'],
     checkUrl: 'https://www.linkedin.com/feed/',
+    profileUrl: 'https://www.linkedin.com/in/me/',
     loginPath: /\/(login|authwall|signup|checkpoint\/lg|uas\/login)/i,
     signedIn: ['#global-nav', 'nav.global-nav', '[data-test-global-nav]', 'img.global-nav__me-photo'],
     signedOut: ['form.login__form', 'a[href*="/login"][data-tracking-control-name*="guest"]', '.nav__button-secondary', 'input#username'],
