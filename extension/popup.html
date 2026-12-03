@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;width:320px;font:13px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
+  header{padding:12px 14px;background:#0f172a;color:#fff}
+  header b{font-size:14px} header small{display:block;color:#94a3b8}
+  ul{list-style:none;margin:0;padding:8px 14px}
+  li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #f1f5f9}
+  li a{color:#0f172a;text-decoration:none;font-weight:600}
+  .s{font-size:12px;text-align:right}
+  .ok{color:#059669}.no{color:#94a3b8}.unk{color:#b45309}
+  footer{display:flex;gap:6px;padding:10px 14px 14px}
+  button{flex:1;border:1px solid #0f172a;background:#0f172a;color:#fff;border-radius:8px;padding:8px;cursor:pointer}
+  button.sec{background:#fff;color:#0f172a}
+  button:disabled{opacity:.5}
+  p{margin:0 14px 12px;color:#64748b;font-size:12px}
+</style>
+</head>
+<body>
+  <header><b>Me Recruta</b><small>Contas conectadas neste navegador</small></header>
+  <ul id="list"></ul>
+  <p>Faça login em cada site normalmente (Google, e-mail…). A extensão só lê se há sessão e o nome da conta — nunca senhas.</p>
+  <footer><button id="check">Verificar agora</button><button id="jobs" class="sec">Vagas salvas</button></footer>
+  <script src="sites.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

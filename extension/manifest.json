@@ -1,0 +1,64 @@
+{
+  "manifest_version": 3,
+  "name": "Me Recruta — Copiloto",
+  "short_name": "Me Recruta",
+  "version": "0.1.0",
+  "description": "Mostra em quais plataformas de vagas você está logado e ajuda a preencher perfis e candidaturas com seus próprios dados.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Me Recruta",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://*.linkedin.com/*",
+    "https://*.catho.com.br/*",
+    "https://*.gupy.io/*",
+    "https://*.indeed.com/*",
+    "https://*.vagas.solides.com.br/*",
+    "https://*.solides.jobs/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.linkedin.com/*",
+        "https://*.catho.com.br/*",
+        "https://*.gupy.io/*",
+        "https://*.indeed.com/*",
+        "https://*.vagas.solides.com.br/*",
+        "https://*.solides.jobs/*"
+      ],
+      "js": [
+        "sites.js",
+        "content/platform.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "https://merecruta.pages.dev/*"
+      ],
+      "js": [
+        "content/bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

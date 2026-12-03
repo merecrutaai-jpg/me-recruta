@@ -1,0 +1,92 @@
+// Plano de ação por plataforma. Cada passo vira um item de checklist na tela.
+// Regra do projeto: nenhuma habilidade nova entra no perfil sem confirmação.
+
+export const PLATFORMS = [
+  {
+    id: 'linkedin',
+    name: 'LinkedIn',
+    color: 'bg-sky-600',
+    loginUrl: 'https://www.linkedin.com/login',
+    jobsUrl: 'https://www.linkedin.com/jobs/',
+    focus: 'Vitrine profissional e recrutadores ativos (headhunters).',
+    steps: [
+      'Foto profissional e banner coerente com a área-alvo',
+      'Título (headline) com cargo-alvo + 2–3 competências reais do currículo',
+      'Seção "Sobre" reescrita a partir do currículo base (sem inventar experiências)',
+      'Experiências: conferir cargos, datas e resultados com o currículo base',
+      'Competências: incluir só as da lista "Confirmadas"; fixar as 3 principais',
+      'NÃO ativar "Open to Work" nem usar linguagem de urgência/disponibilidade imediata',
+      'Personalizar a URL do perfil',
+      'Criar alertas de vaga com cargo, cidade/remoto e nível',
+      'Candidatar com "Candidatura simplificada" e registrar na aba Candidaturas',
+    ],
+  },
+  {
+    id: 'catho',
+    name: 'Catho',
+    color: 'bg-orange-500',
+    loginUrl: 'https://www.catho.com.br/login/',
+    jobsUrl: 'https://www.catho.com.br/vagas/',
+    focus: 'Currículo estruturado buscado por empresas brasileiras de vários portes.',
+    steps: [
+      'Preencher objetivo profissional com o cargo-alvo',
+      'Definir pretensão salarial e regime (CLT/PJ) desejados',
+      'Cadastrar experiências e formação idênticas ao currículo base',
+      'Adicionar conhecimentos/competências apenas da lista "Confirmadas"',
+      'Conferir limites do plano gratuito antes de candidaturas em massa',
+      'Configurar alertas de vagas por cargo e localidade',
+      'Registrar cada candidatura na aba Candidaturas',
+    ],
+  },
+  {
+    id: 'gupy',
+    name: 'Gupy',
+    color: 'bg-indigo-600',
+    loginUrl: 'https://login.gupy.io/candidates/signin',
+    jobsUrl: 'https://portal.gupy.io/',
+    focus: 'ATS usado por grandes empresas; triagem por palavras-chave e testes.',
+    steps: [
+      'Completar o currículo único da Gupy (vale para todas as empresas)',
+      'Usar no resumo os termos exatos das vagas-alvo que você realmente domina',
+      'Conferir experiências e datas com o currículo base',
+      'Responder perguntas eliminatórias com sinceridade (sem marcar o que não tem)',
+      'Reservar tempo para testes (fit cultural, lógica, idiomas) de cada processo',
+      'Acompanhar etapas pelo painel "Minhas candidaturas"',
+      'Registrar cada candidatura na aba Candidaturas',
+    ],
+  },
+  {
+    id: 'indeed',
+    name: 'Indeed',
+    color: 'bg-blue-800',
+    loginUrl: 'https://secure.indeed.com/auth',
+    jobsUrl: 'https://br.indeed.com/',
+    focus: 'Agregador com grande volume de vagas e candidatura rápida.',
+    steps: [
+      'Subir o currículo em PDF (versão ATS-friendly do currículo base)',
+      'Preencher perfil: cargo desejado, salário, localidade, disponibilidade',
+      'Competências apenas da lista "Confirmadas"',
+      'Deixar o currículo pesquisável por empresas (se desejar)',
+      'Criar alertas de vagas por e-mail',
+      'Registrar cada candidatura na aba Candidaturas',
+    ],
+  },
+  {
+    id: 'solides',
+    name: 'Sólides',
+    color: 'bg-emerald-600',
+    loginUrl: 'https://vagas.solides.com.br/',
+    jobsUrl: 'https://vagas.solides.com.br/',
+    focus: 'Vagas de PMEs com foco em perfil comportamental.',
+    steps: [
+      'Criar/completar perfil de candidato',
+      'Fazer o teste comportamental (Profiler) com calma e sinceridade',
+      'Cadastrar experiências e formação idênticas ao currículo base',
+      'Competências apenas da lista "Confirmadas"',
+      'Buscar vagas por cargo/cidade e candidatar',
+      'Registrar cada candidatura na aba Candidaturas',
+    ],
+  },
+]
+
+export const STATUS = ['Aguardando sua confirmação', 'Enviada', 'Em análise', 'Teste/Entrevista', 'Proposta', 'Recusada']

@@ -1,0 +1,493 @@
+import { useEffect, useMemo, useState } from 'react'
+import { PLATFORMS, STATUS } from './platforms'
+import Generate from './Generate'
+import Onboarding from './Onboarding'
+import Search from './Search'
+import useSessions from './useSessions'
+import useExtension from './useExtension'
+import InstallExtension from './InstallExtension'
+import { FIELDS } from './Generate'
+import { useStored, getLocal, deleteMyData } from './supabase'
+
+const TABS = ['Painel', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
+
+export default function App({ user, onSignOut }) {
+  const [tab, setTab] = useState('Painel')
+  const [logins, setLogins] = useStored('er.logins', {})
+  const [checks, setChecks] = useStored('er.checks', {})
+  const [skills, setSkills] = useStored('er.skills', { confirmed: [], pending: [] })
+  const [apps, setApps] = useStored('er.apps', [])
+  const [resume, setResume] = useStored('er.resume', '')
+  const [filters, setFilters] = useStored('er.filters', { role: '', city: '', mode: 'qualquer', salMin: '', easyApply: true })
+  const [roles, setRoles] = useStored('er.roles', [])
+  const [gen, setGen] = useStored('er.gen', null)
+  const [prefs, setPrefs] = useStored('er.prefs', {
+    name: '', roles: '', city: '', remote: 'sim', salMin: '', salMax: '', blocked: '', source: 'Currículo em anexo',
+  })
+
+  const ext = useExtension()
+
+  // Envia textos gerados + currículo + preferências para a extensão sempre que mudarem.
+  useEffect(() => {
+    if (!ext.installed) return
+    let resumeFile = null
+    resumeFile = getLocal('resumeFile')
+    const platforms = {}
+    if (gen) {
+      for (const [id, cfg] of Object.entries(FIELDS)) {
+        platforms[id] = []
+        for (const [k, label] of Object.entries(cfg.keys)) {
+          const v = gen?.[id]?.[k]
+          const text = Array.isArray(v) ? v.map(String).join(', ') : String(v ?? '')
+          if (text) platforms[id].push({ key: k, label, text })
+        }
+      }
+    }
+    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ext.installed, gen, prefs, skills.confirmed, resume])
+
+  const ready = resume.trim() || (prefs.linkedinUrl && prefs.linkedinHasHistory)
+  if (!ready) return <Onboarding setResume={setResume} prefs={prefs} setPrefs={setPrefs} />
+
+  const progress = (p) => {
+    const done = p.steps.filter((_, i) => checks[`${p.id}.${i}`]).length
+    return Math.round((done / p.steps.length) * 100)
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <div>
+            <h1 className="text-xl font-bold">Me Recruta</h1>
+            <p className="text-sm text-slate-500">
+              LinkedIn · Catho · Gupy · Indeed · Sólides — perfis adaptados, sem inventar habilidades
+            </p>
+          </div>
+          {user && (
+            <div className="flex items-center gap-3 text-sm text-slate-500">
+              <span>{user.email}</span>
+              <button onClick={onSignOut} className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">Sair</button>
+            </div>
+          )}
+          <nav className="flex w-full flex-wrap gap-1">
+            {TABS.map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                  tab === t ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-6 py-8">
+        {tab === 'Painel' && (
+          <>
+            <Dashboard logins={logins} setLogins={setLogins} progress={progress} apps={apps} skills={skills} ext={ext} />
+            <div className="mt-10"><Search resume={resume} filters={filters} setFilters={setFilters} roles={roles} setRoles={setRoles} /></div>
+          </>
+        )}
+        {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} />}
+        {tab === 'Plano por plataforma' && <Plan checks={checks} setChecks={setChecks} progress={progress} />}
+        {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
+        {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
+        {tab === 'Candidaturas' && <Applications apps={apps} setApps={setApps} blocked={prefs.blocked} ext={ext} />}
+        {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}
+      </main>
+    </div>
+  )
+}
+
+function Dashboard({ logins, setLogins, progress, apps, skills, ext }) {
+  const { sessions, available } = useSessions()
+  const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
+  const statusOf = (id) => {
+    const e = ext.installed ? ext.status[id] : null
+    if (e && e.logged != null) return { logged: !!e.logged, verified: true, by: 'extensão', account: e.account ? String(e.account) : '', when: e.checkedAt ? fmt(e.checkedAt) : '' }
+    const s = sessions[id]
+    if (s) return { logged: !!s.logged, verified: true, account: s.account ? String(s.account) : '', when: s.checkedAt ? fmt(s.checkedAt) : '', note: s.note ? String(s.note) : '' }
+    return { logged: !!logins[id], verified: false, when: logins[id] || '' }
+  }
+  const logged = PLATFORMS.filter((p) => statusOf(p.id).logged).length
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Stat label="Plataformas logadas" value={`${logged}/${PLATFORMS.length}`} />
+        <Stat label="Candidaturas registradas" value={apps.length} />
+        <Stat label="Habilidades pendentes de confirmação" value={skills.pending.length} warn={skills.pending.length > 0} />
+      </div>
+
+      {ext.installed ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <span>Extensão Me Recruta conectada (v{ext.version}). O status abaixo vem do seu navegador.</span>
+          <button onClick={() => ext.checkAll()} className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white">Verificar agora</button>
+        </div>
+      ) : (
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
+          <p><strong className="text-slate-800">Instale a extensão Me Recruta</strong> para o painel saber em quais plataformas você está logado, mostrar a conta e preencher perfis com seus dados.</p>
+          <InstallExtension />
+        </div>
+      )}
+      {!ext.installed && (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        O login é feito por você no navegador do app (Google ou e-mail). O agente confere cada site e mostra aqui a conta
+        conectada — peça no chat “verifique os logins” para atualizar. Este painel <strong>não guarda senhas</strong>.
+        {available === false && <span> Status verificado só aparece na versão publicada (claude.ai); aqui use “Já entrei”.</span>}
+      </div>
+      )}
+
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {PLATFORMS.map((p) => (
+          <div key={p.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex items-center gap-3">
+              <span className={`grid h-10 w-10 place-items-center rounded-lg font-bold text-white ${p.color}`}>
+                {p.name[0]}
+              </span>
+              <div className="flex-1">
+                <h2 className="font-semibold">{p.name}</h2>
+                {(() => {
+                  const st = statusOf(p.id)
+                  return (
+                    <div className="text-xs">
+                      <span className={`font-medium ${st.logged ? 'text-emerald-600' : 'text-slate-400'}`}>
+                        {st.logged ? `● Logado${st.account ? ` como ${st.account}` : ''}` : '○ Não logado'}
+                      </span>
+                      <div className="text-slate-400">
+                        {st.verified ? `Verificado pel${st.by === 'extensão' ? 'a extensão' : 'o agente'} ${st.when}` : st.logged ? `Marcado por você ${st.when}` : ''}
+                        {st.note ? ` · ${st.note}` : ''}
+                      </div>
+                    </div>
+                  )
+                })()}
+              </div>
+            </div>
+            <p className="mt-3 flex-1 text-sm text-slate-500">{p.focus}</p>
+            <div className="mt-4">
+              <div className="mb-1 flex justify-between text-xs text-slate-500">
+                <span>Perfil adaptado</span>
+                <span>{progress(p)}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-100">
+                <div className={`h-2 rounded-full ${p.color}`} style={{ width: `${progress(p)}%` }} />
+              </div>
+            </div>
+            <div className="mt-4 flex gap-2">
+              <a
+                href={p.loginUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex-1 rounded-lg bg-slate-900 px-3 py-2 text-center text-sm font-medium text-white hover:bg-slate-700"
+              >
+                Abrir login
+              </a>
+              <button
+                disabled={statusOf(p.id).verified}
+                onClick={() =>
+                  setLogins((l) => ({ ...l, [p.id]: l[p.id] ? null : new Date().toLocaleDateString('pt-BR') }))
+                }
+                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
+              >
+                {statusOf(p.id).verified ? 'Verificado' : logins[p.id] ? 'Desmarcar' : 'Já entrei'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function Stat({ label, value, warn }) {
+  return (
+    <div className={`rounded-xl border bg-white p-5 shadow-sm ${warn ? 'border-amber-300' : 'border-slate-200'}`}>
+      <div className="text-sm text-slate-500">{label}</div>
+      <div className={`mt-1 text-3xl font-bold ${warn ? 'text-amber-600' : ''}`}>{value}</div>
+    </div>
+  )
+}
+
+function Plan({ checks, setChecks, progress }) {
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      {PLATFORMS.map((p) => (
+        <section key={p.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-semibold">{p.name}</h2>
+            <span className="text-sm text-slate-500">{progress(p)}%</span>
+          </div>
+          <ul className="space-y-2">
+            {p.steps.map((s, i) => {
+              const k = `${p.id}.${i}`
+              return (
+                <li key={k}>
+                  <label className="flex cursor-pointer items-start gap-3 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-slate-900"
+                      checked={!!checks[k]}
+                      onChange={() => setChecks((c) => ({ ...c, [k]: !c[k] }))}
+                    />
+                    <span className={checks[k] ? 'text-slate-400 line-through' : ''}>{s}</span>
+                  </label>
+                </li>
+              )
+            })}
+          </ul>
+          <a href={p.jobsUrl} target="_blank" rel="noreferrer" className="mt-4 inline-block text-sm text-sky-700 hover:underline">
+            Ver vagas no {p.name} →
+          </a>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function Skills({ skills, setSkills }) {
+  const [input, setInput] = useState('')
+  const add = (where) => {
+    const v = input.trim()
+    if (!v || [...skills.confirmed, ...skills.pending].some((s) => s.toLowerCase() === v.toLowerCase())) return
+    setSkills((s) => ({ ...s, [where]: [...s[where], v] }))
+    setInput('')
+  }
+  const move = (name, from, to) =>
+    setSkills((s) => ({ ...s, [from]: s[from].filter((x) => x !== name), [to]: to ? [...s[to], name] : undefined }))
+  const remove = (name, from) => setSkills((s) => ({ ...s, [from]: s[from].filter((x) => x !== name) }))
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <p className="mb-3 text-sm text-slate-600">
+          <strong>Confirmadas</strong> = constam no seu currículo ou você confirmou. Só elas vão para os perfis.{' '}
+          <strong>Pendentes</strong> = sugestões que precisam do seu “sim” antes de entrar.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && add('confirmed')}
+            placeholder="Ex.: Excel avançado"
+            className="min-w-60 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900"
+          />
+          <button onClick={() => add('confirmed')} className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">
+            Adicionar confirmada
+          </button>
+          <button onClick={() => add('pending')} className="rounded-lg border border-amber-400 px-4 py-2 text-sm text-amber-700">
+            Adicionar como pendente
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <SkillList title="Confirmadas" items={skills.confirmed} tone="emerald"
+          actions={(n) => <button onClick={() => remove(n, 'confirmed')} className="text-slate-400 hover:text-red-600">✕</button>} />
+        <SkillList title="Pendentes de confirmação" items={skills.pending} tone="amber"
+          actions={(n) => (
+            <>
+              <button onClick={() => move(n, 'pending', 'confirmed')} className="text-emerald-600 hover:underline">Confirmar</button>
+              <button onClick={() => remove(n, 'pending')} className="text-slate-400 hover:text-red-600">Descartar</button>
+            </>
+          )} />
+      </div>
+    </div>
+  )
+}
+
+function SkillList({ title, items, tone, actions }) {
+  const tones = { emerald: 'bg-emerald-50 border-emerald-200', amber: 'bg-amber-50 border-amber-200' }
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h2 className="mb-3 font-semibold">{title} <span className="text-slate-400">({items.length})</span></h2>
+      {items.length === 0 && <p className="text-sm text-slate-400">Nenhuma ainda.</p>}
+      <ul className="space-y-2">
+        {items.map((n) => (
+          <li key={n} className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${tones[tone]}`}>
+            <span>{n}</span>
+            <span className="flex gap-3 text-xs">{actions(n)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Applications({ apps, setApps, blocked, ext }) {
+  const empty = { platform: PLATFORMS[0].id, company: '', role: '', link: '', fit: '', status: STATUS[0] }
+  const [copied, setCopied] = useState(false)
+  const blockedList = (blocked || '').split(/[,;\n]/).map((b) => b.trim().toLowerCase()).filter(Boolean)
+  const isBlocked = (c) => blockedList.some((b) => c.toLowerCase().includes(b))
+  const report = () => apps.map((a) => `${a.date} | ${a.company} | ${a.role} | ${PLATFORMS.find((p) => p.id === a.platform)?.name} | aderência ${a.fit || '-'}% | ${a.status}`).join('\n')
+  const copy = async () => { try { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* sem clipboard */ } }
+  const [form, setForm] = useState(empty)
+  const [filter, setFilter] = useState('todas')
+  const list = useMemo(() => (filter === 'todas' ? apps : apps.filter((a) => a.platform === filter)), [apps, filter])
+
+  const save = (e) => {
+    e.preventDefault()
+    if (!form.company || !form.role) return
+    if (isBlocked(form.company)) return
+    setApps((a) => [{ ...form, id: crypto.randomUUID?.() ?? String(Date.now()), date: new Date().toLocaleDateString('pt-BR') }, ...a])
+    setForm(empty)
+  }
+  const field = 'rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900'
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={save} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-7">
+        <select className={field} value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
+          {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <input className={field} placeholder="Empresa" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
+        <input className={`${field} md:col-span-2`} placeholder="Cargo" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} />
+        <input className={field} placeholder="Link da vaga" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} />
+        <input className={field} type="number" min="0" max="100" placeholder="Aderência %" value={form.fit} onChange={(e) => setForm({ ...form, fit: e.target.value })} />
+        {form.company && isBlocked(form.company) && <p className="text-sm text-red-600 md:col-span-6">Empresa na sua lista de exclusão — não registrar/candidatar.</p>}
+        <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Registrar</button>
+      </form>
+
+      {ext?.installed && ext.jobs.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 font-semibold">Vagas salvas pela extensão <span className="text-slate-400">({ext.jobs.length})</span></h2>
+          <ul className="divide-y divide-slate-100 text-sm">
+            {ext.jobs.slice(0, 50).map((j) => (
+              <li key={j.url} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span className="min-w-0 flex-1">
+                  {/^https:\/\//.test(j.url) ? <a href={j.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 hover:underline">{String(j.title)}</a> : String(j.title)}
+                  <span className="ml-2 text-slate-400">{PLATFORMS.find((p) => p.id === j.platform)?.name}</span>
+                </span>
+                <span className="flex gap-2">
+                  <button onClick={() => setForm({ ...empty, platform: j.platform, role: String(j.title).slice(0, 120), link: j.url })} className="rounded border border-slate-300 px-2 py-1 text-xs">Registrar</button>
+                  <button onClick={() => ext.removeJob(j.url)} className="text-xs text-slate-400 hover:text-red-600">Remover</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <button onClick={copy} className="ml-auto order-last rounded-lg border border-slate-300 bg-white px-3 py-1">{copied ? 'Copiado!' : 'Copiar relatório'}</button>
+        {['todas', ...PLATFORMS.map((p) => p.id)].map((f) => (
+          <button key={f} onClick={() => setFilter(f)}
+            className={`rounded-full px-3 py-1 ${filter === f ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200'}`}>
+            {f === 'todas' ? 'Todas' : PLATFORMS.find((p) => p.id === f).name}
+          </button>
+        ))}
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-slate-50 text-slate-500">
+            <tr>{['Data', 'Plataforma', 'Empresa', 'Cargo', 'Aderência', 'Status', ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {list.length === 0 && <tr><td colSpan="7" className="px-4 py-6 text-center text-slate-400">Nenhuma candidatura ainda.</td></tr>}
+            {list.map((a) => (
+              <tr key={a.id} className="border-t border-slate-100">
+                <td className="px-4 py-3">{a.date}</td>
+                <td className="px-4 py-3">{PLATFORMS.find((p) => p.id === a.platform)?.name}</td>
+                <td className="px-4 py-3">{a.company}</td>
+                <td className="px-4 py-3">
+                  {a.link ? <a href={a.link} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{a.role}</a> : a.role}
+                </td>
+                <td className="px-4 py-3">{a.fit ? `${a.fit}%` : '–'}</td>
+                <td className="px-4 py-3">
+                  <select value={a.status} className="rounded border border-slate-200 px-2 py-1"
+                    onChange={(e) => setApps((all) => all.map((x) => (x.id === a.id ? { ...x, status: e.target.value } : x)))}>
+                    {STATUS.map((s) => <option key={s}>{s}</option>)}
+                  </select>
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <button onClick={() => setApps((all) => all.filter((x) => x.id !== a.id))} className="text-slate-400 hover:text-red-600">✕</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function Resume({ resume, setResume, reset }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold">Currículo base (fonte da verdade)</h2>
+        <button onClick={reset} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Anexar outro currículo</button>
+      </div>
+      <p className="mb-3 text-sm text-slate-500">
+        Cole aqui o texto do seu currículo. Toda adaptação de perfil parte dele — nada entra nos perfis que não esteja aqui
+        ou na lista de habilidades confirmadas.
+      </p>
+      <textarea value={resume} onChange={(e) => setResume(e.target.value)} rows={22}
+        className="w-full rounded-lg border border-slate-300 p-3 font-mono text-sm outline-none focus:border-slate-900"
+        placeholder="Nome, contato, resumo, experiências, formação, idiomas, competências..." />
+    </div>
+  )
+}
+
+function Prefs({ prefs, setPrefs, user, onSignOut }) {
+  const [confirmDel, setConfirmDel] = useState(false)
+  const [delBusy, setDelBusy] = useState(false)
+  const f = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900'
+  const set = (k) => (e) => setPrefs({ ...prefs, [k]: e.target.value })
+  const L = ({ label, children, wide }) => (
+    <label className={`block text-sm ${wide ? 'md:col-span-2' : ''}`}><span className="mb-1 block font-medium text-slate-600">{label}</span>{children}</label>
+  )
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2">
+        {L({ label: 'Nome completo', children: <input className={f} value={prefs.name} onChange={set('name')} /> })}
+        {L({ label: 'Fonte da verdade', children: (
+          <select className={f} value={prefs.source} onChange={set('source')}>
+            {['Currículo em anexo', 'LinkedIn', 'Site pessoal'].map((o) => <option key={o}>{o}</option>)}
+          </select>) })}
+        {L({ label: 'Cargo(s) que busco', wide: true, children: <input className={f} placeholder="Ex.: Atendimento ao Cliente, SDR/BDR, Inside Sales" value={prefs.roles} onChange={set('roles')} /> })}
+        {L({ label: 'Cidade para vaga presencial', children: <input className={f} placeholder="Cidade/UF" value={prefs.city} onChange={set('city')} /> })}
+        {L({ label: 'Aceita remoto?', children: (
+          <select className={f} value={prefs.remote} onChange={set('remote')}><option>sim</option><option>não</option></select>) })}
+        {L({ label: 'Pretensão mínima (R$)', children: <input type="number" className={f} value={prefs.salMin} onChange={set('salMin')} /> })}
+        {L({ label: 'Pretensão máxima (R$)', children: <input type="number" className={f} value={prefs.salMax} onChange={set('salMax')} /> })}
+        {L({ label: 'Empresas excluídas (separe por vírgula)', wide: true, children: <textarea rows={2} className={f} placeholder="ou deixe vazio" value={prefs.blocked} onChange={set('blocked')} /> })}
+      </div>
+      <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
+        <h2 className="mb-2 font-semibold text-slate-800">Regras fixas do agente</h2>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>Não marcar “aberto a oportunidades” nem usar linguagem de urgência/disponibilidade imediata.</li>
+          <li>Não inventar habilidades, experiências ou certificações; novidades vão para “Pendentes”.</li>
+          <li>Aderência avaliada pelo conjunto dos requisitos; pular só quando atende a poucos.</li>
+          <li>As 3 primeiras candidaturas ficam “Aguardando sua confirmação” antes do envio.</li>
+          <li>Ordem: candidatura simplificada do LinkedIn primeiro, depois as mais trabalhosas, uma por vez.</li>
+          <li>Cadastro novo ou login: o agente para e pede para você fazer.</li>
+        </ul>
+      </div>
+      {user && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
+          <h2 className="mb-2 font-semibold text-slate-800">Conta e dados</h2>
+          <p>Conectado como <strong>{user.email}</strong>. Seus dados ficam na sua conta Me Recruta (servidor em São Paulo) e neste navegador.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!confirmDel ? (
+              <button onClick={() => setConfirmDel(true)} className="rounded-lg border border-red-300 px-3 py-1.5 font-medium text-red-700 hover:bg-red-50">Apagar meus dados</button>
+            ) : (
+              <>
+                <span className="self-center text-red-700">Apaga currículos, perfis gerados, candidaturas e preferências. Não dá para desfazer.</span>
+                <button disabled={delBusy} onClick={async () => { setDelBusy(true); await deleteMyData(); onSignOut() }}
+                  className="rounded-lg bg-red-700 px-3 py-1.5 font-medium text-white disabled:opacity-50">{delBusy ? 'Apagando…' : 'Confirmar exclusão'}</button>
+                <button onClick={() => setConfirmDel(false)} className="rounded-lg border border-slate-300 px-3 py-1.5">Cancelar</button>
+              </>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-slate-400">Para encerrar também a conta de login, escreva para merecrutaai@gmail.com.</p>
+        </div>
+      )}
+    </div>
+  )
+}
