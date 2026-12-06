@@ -2,12 +2,35 @@
 //   mode "roles": sugere 4–6 cargos (com termos de busca) que combinam com o currículo.
 //   mode "fit":   dá a aderência (0–100) a cada cargo, usando títulos reais de vagas abertas.
 // Números de mercado (vagas, salários, modalidade) NÃO vêm da IA: vêm das vagas coletadas.
-import { json, clip, requireUser, runJson } from '../../lib/ai.js'
+import { json, clip, norm, requireUser, runJson } from '../../lib/ai.js'
+
+// Chave sem gênero: "Engenheira de Software" e "Engenheiro(a) de Software" viram a mesma.
+const key = (s) => norm(s).replace(/[^a-z0-9#+ ]/g, ' ').split(/\s+/).filter((w) => w && !['de', 'da', 'do', 'em', 'e', 'a', 'o'].includes(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o)$/, '') : w)).join(' ')
+// Termos só com palavras genéricas pegam outras profissões ("Analista de Desenvolvimento").
+const GENERIC = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'assistent', 'coordenador', 'gerent', 'tecnic', 'auxiliar', 'supervisor', 'lider', 'sistema', 'projet', 'senior', 'pleno', 'junior'])
+export function cleanRoles(cargos) {
+  const seen = new Set(), used = new Set(), out = []
+  for (const c of cargos) {
+    const k = key(c.cargo)
+    if (!k || seen.has(k)) continue
+    seen.add(k)
+    out.push(c)
+  }
+  const roleKeys = new Set(out.map((c) => key(c.cargo)))
+  for (const c of out) {
+    let termos = c.termos.map((t) => (key(t).split(' ').every((w) => GENERIC.has(w)) ? c.cargo : t))
+      .filter((t) => !(roleKeys.has(key(t)) && key(t) !== key(c.cargo))) // termo de um cargo não pode ser outro cargo da lista
+    if (!termos.length) termos = [c.cargo]
+    c.termos = termos.filter((t) => { const k = key(t); if (used.has(k)) return false; used.add(k); return true })
+    if (!c.termos.length) c.termos = [c.cargo]
+  }
+  return out
+}
 
 function rolesPrompt({ resume, focus, skills }) {
   return `Você é especialista em recrutamento no Brasil. Leia o currículo e indique de 4 a 6 cargos para os quais a pessoa tem MAIS aderência hoje, considerando cargos atuais (peso maior) e anteriores, e a vaga de foco atual se fizer sentido.
 Para cada cargo, dê 1 a 2 termos de busca como aparecem nos TÍTULOS de vagas brasileiras, no masculino ou neutro (ex.: "Engenheiro de Software", "Product Owner").
-Os termos devem ser específicos da área: evite termos genéricos que pegam outras profissões (ex.: use "Analista de Desenvolvimento de Sistemas", não "Analista de Desenvolvimento").
+Não repita cargos (nem no feminino/masculino) e não use outro cargo da lista como termo. Os termos devem ser específicos da área: evite termos genéricos que pegam outras profissões (ex.: use "Analista de Desenvolvimento de Sistemas", não "Analista de Desenvolvimento").
 Não invente experiência. Motivo em até 20 palavras.
 
 VAGA DE FOCO ATUAL: ${focus || '(nenhuma)'}
@@ -51,8 +74,8 @@ export async function onRequestPost({ request, env }) {
         termos: (Array.isArray(c?.termos) ? c.termos : []).map((t) => clip(t, 60).trim()).filter(Boolean).slice(0, 2),
         senioridade: clip(c?.senioridade, 40),
         motivo: clip(c?.motivo, 200),
-      })).filter((c) => c.cargo).slice(0, 6)
-      return json({ model, cargos })
+      })).filter((c) => c.cargo)
+      return json({ model, cargos: cleanRoles(cargos).slice(0, 6) })
     }
     if (body.mode === 'fit') {
       const roles = (Array.isArray(body.roles) ? body.roles : []).slice(0, 8).map((r) => ({

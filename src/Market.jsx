@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react'
 import { supabase, useStored } from './supabase'
 import { summarize, chanceScore, brl } from './market'
 import { focusRole } from './linkedinAdvice'
+import { sameTitle } from './cathoPlan'
 import InstallExtension from './InstallExtension'
 
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
@@ -62,7 +63,11 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
     try {
       const out = await callMarket({ mode: 'roles', resume, focus, skills: skills.confirmed })
       const roles = out.cargos.map((c) => ({ ...c, termos: c.termos.length ? c.termos : [c.cargo] }))
-      if (focus && !roles.some((r) => r.cargo.toLowerCase() === focus.toLowerCase())) roles.unshift({ cargo: focus, termos: [focus], motivo: 'Sua vaga de foco atual', senioridade: '' })
+      if (focus) {
+        const i = roles.findIndex((r) => sameTitle(r.cargo, focus))
+        if (i >= 0) roles.unshift({ ...roles.splice(i, 1)[0], cargo: focus }) // mantém o nome que você usa
+        else roles.unshift({ cargo: focus, termos: [focus], motivo: 'Sua vaga de foco atual', senioridade: '' })
+      }
       setState({ roles: roles.slice(0, 7), data: {}, fit: {}, at: null })
     } catch (e) { setErr(e.message) }
     setBusy('')
