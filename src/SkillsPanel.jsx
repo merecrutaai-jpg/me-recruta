@@ -112,7 +112,7 @@ export default function SkillsPanel({ ext, prefs, skills, setSkills, resume, sna
         <h3 className="font-semibold text-slate-800">Competências: o que deve estar no LinkedIn</h3>
         <button disabled={step !== 'idle'} onClick={() => analyze('')}
           className="rounded-lg bg-slate-900 px-3 py-1.5 font-medium text-white disabled:opacity-50">
-          {step === 'reading' ? 'Lendo suas competências…' : step === 'analyzing' ? 'Analisando com IA…' : plan ? 'Analisar de novo' : 'Analisar competências'}
+          {step === 'reading' ? 'Lendo suas competências…' : step === 'analyzing' ? 'Analisando com IA (até 1 min)…' : plan ? 'Analisar de novo' : 'Analisar competências'}
         </button>
       </div>
       <p className="text-xs text-slate-500">

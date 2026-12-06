@@ -5,12 +5,16 @@ const SUPABASE_URL = 'https://tlteiptioeesaegmibsq.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_l7RCv5JapW1o-E-6eeWw3w_3n8PIGtn'
 
 // Modelos tentados em ordem (catálogo muda; se um sair, cai para o próximo).
+// Mais rápidos primeiro (modelos que "pensam" demoram demais para uma tela interativa).
 const MODELS = [
-  '@cf/qwen/qwen3.8-27b',
-  '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
   '@cf/google/gemma-4-26b-a4b-it',
   '@cf/meta/llama-4-scout-17b-16e-instruct',
+  '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
+  '@cf/qwen/qwen3.8-27b',
 ]
+const PER_MODEL_MS = 40000
+const TOTAL_MS = 85000
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`tempo esgotado (${ms / 1000}s)`)), ms))])
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } })
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -55,22 +59,26 @@ function extractJson(text) {
 
 async function runModel(ai, prompt) {
   let lastErr
+  const t0 = Date.now()
+  const tried = []
   for (const model of MODELS) {
+    const left = TOTAL_MS - (Date.now() - t0)
+    if (left < 8000) break
     try {
-      const out = await ai.run(model, {
+      const out = await withTimeout(ai.run(model, {
         messages: [
-          { role: 'system', content: 'Responda somente com JSON válido.' },
+          { role: 'system', content: 'Responda somente com JSON válido, sem explicações e sem raciocínio visível.' },
           { role: 'user', content: prompt },
         ],
-        max_tokens: 4096,
+        max_tokens: 2500,
         temperature: 0.2,
-      })
+      }), Math.min(PER_MODEL_MS, left))
       const text = typeof out === 'string' ? out : out?.response ?? out?.choices?.[0]?.message?.content ?? ''
       const data = typeof text === 'object' ? text : extractJson(text)
-      return { model, data }
-    } catch (e) { lastErr = e }
+      return { model, data, tried }
+    } catch (e) { lastErr = e; tried.push(`${model.split('/').pop()}: ${String(e?.message || e).slice(0, 80)}`) }
   }
-  throw lastErr || new Error('nenhum modelo respondeu')
+  throw new Error(tried.join(' | ') || String(lastErr?.message || 'nenhum modelo respondeu'))
 }
 
 export async function onRequestPost({ request, env }) {
@@ -83,6 +91,19 @@ export async function onRequestPost({ request, env }) {
 
   let body
   try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
+
+  // Diagnóstico: mede quais modelos respondem e em quanto tempo (prompt mínimo).
+  if (body.ping) {
+    const res = await Promise.all(MODELS.map(async (model) => {
+      const t = Date.now()
+      try {
+        const out = await withTimeout(env.AI.run(model, { messages: [{ role: 'user', content: 'Responda apenas: ok' }], max_tokens: 20 }), 25000)
+        const text = typeof out === 'string' ? out : out?.response ?? out?.choices?.[0]?.message?.content ?? JSON.stringify(out).slice(0, 60)
+        return { model, ok: true, ms: Date.now() - t, text: String(text).slice(0, 40) }
+      } catch (e) { return { model, ok: false, ms: Date.now() - t, error: String(e?.message || e).slice(0, 120) } }
+    }))
+    return json({ ping: res })
+  }
   const linkedinSkills = (Array.isArray(body.linkedinSkills) ? body.linkedinSkills : []).map(String).slice(0, 120)
   const confirmed = (Array.isArray(body.confirmed) ? body.confirmed : []).map(String).slice(0, 200)
   const input = { resume: String(body.resume || ''), experience: String(body.experience || ''), focus: clip(body.focus, 120), linkedinSkills, confirmed, notes: String(body.notes || '') }
