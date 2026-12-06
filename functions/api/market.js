@@ -17,9 +17,11 @@ export function realGaps(resume, gaps) {
 
 export function cleanRoles(cargos) {
   const seen = new Set(), used = new Set(), out = []
+  const core = (s) => key(s).split(' ').filter((w) => w && !GENERIC.has(w))
+  const sameCore = (a, b) => { const x = core(a), y = core(b); return x.length > 0 && x.length === y.length && x.every((w) => y.some((v) => v.startsWith(w) || w.startsWith(v))) }
   for (const c of cargos) {
     const k = key(c.cargo)
-    if (!k || seen.has(k)) continue
+    if (!k || seen.has(k) || out.some((o) => sameCore(o.cargo, c.cargo))) continue // "Especialista em Arquitetura de Software" = "Arquiteta de Software"
     seen.add(k)
     out.push(c)
   }

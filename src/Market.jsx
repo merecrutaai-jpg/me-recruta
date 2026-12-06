@@ -72,7 +72,12 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
         if (i >= 0) roles.unshift({ ...roles.splice(i, 1)[0], cargo: focus }) // mantém o nome que você usa
         else roles.unshift({ cargo: focus, termos: [focus], motivo: 'Sua vaga de foco atual', senioridade: '', tipo: 'enquadrado' })
       }
-      setState({ roles: roles.slice(0, 9), data: {}, fit: {}, at: null })
+      // Interesse que é um cargo ("Forward Deployed Engineer") entra sempre na lista para ampliar.
+      const ROLE_WORD = /engineer|engenheir|developer|desenvolvedor|analista|analyst|arquitet|architect|product|owner|manager|gerente|cientista|scientist|especialista|specialist|consultor|designer|lead|l[ií]der/i
+      for (const it of String(prefs.interests || '').split(/[,;]/).map((x) => x.trim()).filter((x) => ROLE_WORD.test(x))) {
+        if (!roles.some((r) => sameTitle(r.cargo, it))) roles.push({ cargo: it, termos: [it], motivo: 'Interesse seu', senioridade: '', tipo: 'ampliar', evidencias: [] })
+      }
+      setState({ roles: roles.slice(0, 10), data: {}, fit: {}, at: null })
     } catch (e) { setErr(e.message) }
     setBusy('')
   }
@@ -113,7 +118,10 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
   const apply = () => {
     const ordered = rows.map((r) => r.cargo).filter((c) => sel.has(c))
     const extra = [...sel].filter((c) => !ordered.includes(c))
-    setPrefs((p) => ({ ...p, roles: [...ordered, ...extra].join(', '), marketRoles: state.roles.map((r) => r.cargo) }))
+    let list = [...ordered, ...extra]
+    // A vaga principal só muda se você desmarcar a atual (aí vale a de maior chance).
+    if (focus && list.includes(focus)) list = [focus, ...list.filter((c) => c !== focus)]
+    setPrefs((p) => ({ ...p, roles: list.join(', '), marketRoles: state.roles.map((r) => r.cargo) }))
     goTo('Configurações')
   }
 
