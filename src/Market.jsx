@@ -23,23 +23,27 @@ async function callMarket(body) {
   return out
 }
 
-// Junta os resultados de vários termos do mesmo cargo (ex.: "Product Owner" e "PO").
+// Junta os resultados de vários termos do mesmo cargo (ex.: "Especialista em DevOps" e "DevOps Engineer").
+// Gupy: une as vagas sem repetir; Catho: maior total (a busca dela já junta sinônimos).
 function mergeRole(cargo, summaries) {
   const s = summaries.filter(Boolean)
-  const best = (k) => Math.max(0, ...s.map((x) => x[k] || 0)) || null
-  const salaries = s.flatMap((x) => (x.salary.n ? [x.salary] : []))
-  const pick = s.slice().sort((a, b) => (b.salary.n || 0) - (a.salary.n || 0))[0]
+  const urls = new Set(s.flatMap((x) => x.gupyUrls || []))
+  const gupyErr = s.length && s.every((x) => x.gupyTotal == null)
+  const gupyTotal = gupyErr ? null : urls.size
+  const cathoVals = s.map((x) => x.cathoTotal).filter((v) => v != null)
+  const cathoTotal = cathoVals.length ? Math.max(...cathoVals) : null
+  const salaries = s.filter((x) => x.salary.n).sort((a, b) => b.salary.n - a.salary.n)
+  const wp = s.reduce((a, x) => { for (const k in x.gupyWp || {}) a[k] = (a[k] || 0) + x.gupyWp[k]; return a }, {})
+  const wpTotal = (wp.remote || 0) + (wp.hybrid || 0) + (wp['on-site'] || 0)
   const seen = new Set()
   return {
     cargo,
-    gupyTotal: best('gupyTotal'),
+    gupyTotal,
     gupyMore: s.some((x) => x.gupyMore),
-    cathoTotal: best('cathoTotal'),
-    cathoEstimated: s.some((x) => x.cathoEstimated),
-    ignored: s.reduce((a, x) => a + (x.ignored || 0), 0),
-    openings: best('gupyTotal') + best('cathoTotal'),
-    salary: salaries.length ? pick.salary : { n: 0, sample: s.reduce((a, x) => a + (x.salary.sample || 0), 0) },
-    workplace: s.find((x) => x.workplace)?.workplace || null,
+    cathoTotal,
+    openings: (gupyTotal || 0) + (cathoTotal || 0),
+    salary: salaries.length ? salaries[0].salary : { n: 0, sample: s.reduce((a, x) => a + (x.salary.sample || 0), 0) },
+    workplace: wpTotal ? { remote: Math.round(((wp.remote || 0) / wpTotal) * 100), hybrid: Math.round(((wp.hybrid || 0) / wpTotal) * 100), onsite: Math.round(((wp['on-site'] || 0) / wpTotal) * 100), n: wpTotal } : null,
     cities: s[0]?.cities || [],
     companies: s[0]?.companies || [],
     titles: [...new Set(s.flatMap((x) => x.titles))].slice(0, 12),
@@ -81,8 +85,8 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
     const terms = [...new Set(roles.flatMap((r) => r.termos.slice(0, 2)))]
     const raw = await ext.marketFetch(terms)
     if (!Array.isArray(raw)) { setErr('A extensão não respondeu. Recarregue a página e tente de novo.'); setBusy(''); return }
-    const byTerm = Object.fromEntries(raw.map((r) => [r.term, summarize(r)]))
-    const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).map((t) => byTerm[t]))]))
+    const rawByTerm = Object.fromEntries(raw.map((r) => [r.term, r]))
+    const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).map((t) => rawByTerm[t] && summarize(rawByTerm[t], r.cargo)))]))
     setState((s) => ({ ...s, data, at: new Date().toISOString() }))
     setBusy('Calculando sua aderência a cada cargo…')
     try {

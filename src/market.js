@@ -60,12 +60,24 @@ export function relevant(title, term) {
   const t = stems(title)
   return stems(term).every((w) => t.some((x) => x.startsWith(w)))
 }
+// Palavras que sozinhas não definem a área ("Analista", "Sistemas"...).
+const GENERIC = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'assistente', 'coordenador', 'gerente', 'tecnic', 'auxiliar', 'supervisor', 'lider', 'sistem', 'projet', 'senior', 'pleno', 'junior', 'engineer', 'developer', 'analyst', 'specialist'])
+// A vaga conta para o cargo se casa com o termo buscado E com o núcleo do cargo
+// (ex.: "Analista de Sistemas" não conta para "Analista de Desenvolvimento de Sistemas").
+export function relevantFor(title, term, cargo) {
+  if (!relevant(title, term)) return false
+  if (!cargo) return true
+  const core = stems(cargo).filter((w) => !GENERIC.has(w))
+  if (!core.length) return relevant(title, cargo)
+  const t = stems(title)
+  return core.some((w) => t.some((x) => x.startsWith(w)))
+}
 
 const topN = (items, n = 5) => Object.entries(items.reduce((acc, x) => { if (x) acc[x] = (acc[x] || 0) + 1; return acc }, {}))
   .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => ({ k, v }))
 
-export function summarize(raw) {
-  const rel = (j) => relevant(j.name, raw.term)
+export function summarize(raw, cargo) {
+  const rel = (j) => relevantFor(j.name, raw.term, cargo)
   const gupyAll = (raw.gupy?.jobs || []).filter((j) => j.type !== 'vacancy_type_talent_pool')
   const gupyJobs = gupyAll.filter(rel)
   const cathoParsed = parseCatho(raw.catho?.html)
@@ -88,6 +100,8 @@ export function summarize(raw) {
   return {
     term: raw.term,
     gupyTotal,
+    gupyUrls: gupyJobs.map((j) => j.url),
+    gupyWp: wp,
     gupyMore: !!raw.gupy?.more,
     cathoTotal,
     cathoEstimated: cathoShare < 1,

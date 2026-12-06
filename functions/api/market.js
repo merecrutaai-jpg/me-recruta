@@ -7,7 +7,7 @@ import { json, clip, norm, requireUser, runJson } from '../../lib/ai.js'
 // Chave sem gênero: "Engenheira de Software" e "Engenheiro(a) de Software" viram a mesma.
 const key = (s) => norm(s).replace(/[^a-z0-9#+ ]/g, ' ').split(/\s+/).filter((w) => w && !['de', 'da', 'do', 'em', 'e', 'a', 'o'].includes(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o)$/, '') : w)).join(' ')
 // Termos só com palavras genéricas pegam outras profissões ("Analista de Desenvolvimento").
-const GENERIC = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'assistent', 'coordenador', 'gerent', 'tecnic', 'auxiliar', 'supervisor', 'lider', 'sistema', 'projet', 'senior', 'pleno', 'junior'])
+const GENERIC = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'assistente', 'coordenador', 'gerente', 'tecnic', 'auxiliar', 'supervisor', 'lider', 'sistem', 'projet', 'senior', 'pleno', 'junior'])
 export function cleanRoles(cargos) {
   const seen = new Set(), used = new Set(), out = []
   for (const c of cargos) {
@@ -86,16 +86,26 @@ export async function onRequestPost({ request, env }) {
         cargo: clip(r?.cargo, 80), titulos: (Array.isArray(r?.titulos) ? r.titulos : []).map((t) => clip(t, 100)),
       })).filter((r) => r.cargo)
       if (!roles.length) return json({ error: 'sem_cargos' }, 400)
-      const { model, data } = await runJson(env.AI, fitPrompt({ resume, skills, roles }), { maxTokens: 2000 })
-      const byName = new Map((data?.cargos || []).map((c) => [String(c?.cargo || '').toLowerCase().trim(), c]))
-      const cargos = roles.map((r, i) => {
-        const c = byName.get(r.cargo.toLowerCase().trim()) || (data?.cargos || [])[i] || {}
+      // Lotes de 2 cargos em paralelo: um pedido só com 5–6 cargos passa do tempo limite.
+      const chunks = []
+      for (let i = 0; i < roles.length; i += 2) chunks.push(roles.slice(i, i + 2))
+      const outs = await Promise.allSettled(chunks.map((ch) => runJson(env.AI, fitPrompt({ resume, skills, roles: ch }), { maxTokens: 1200 })))
+      if (!outs.some((o) => o.status === 'fulfilled')) throw outs[0].reason
+      const model = outs.find((o) => o.status === 'fulfilled').value.model
+      const byName = new Map()
+      outs.forEach((o, ci) => {
+        if (o.status !== 'fulfilled') return
+        const list = o.value.data?.cargos || []
+        chunks[ci].forEach((r, j) => byName.set(r.cargo.toLowerCase().trim(), list.find((c) => String(c?.cargo || '').toLowerCase().trim() === r.cargo.toLowerCase().trim()) || list[j] || {}))
+      })
+      const cargos = roles.map((r) => {
+        const c = byName.get(r.cargo.toLowerCase().trim()) || {}
         return {
           cargo: r.cargo,
           aderencia: c.aderencia == null || isNaN(Number(c.aderencia)) ? null : Math.max(0, Math.min(100, Math.round(Number(c.aderencia)))),
           motivo: clip(c.motivo, 220),
-          fortes: (c.fortes || []).map((x) => clip(x, 60)).slice(0, 4),
-          lacunas: (c.lacunas || []).map((x) => clip(x, 60)).slice(0, 4),
+          fortes: (c.fortes || []).map((x) => clip(x, 90)).slice(0, 4),
+          lacunas: (c.lacunas || []).map((x) => clip(x, 90)).slice(0, 4),
         }
       })
       return json({ model, cargos })
