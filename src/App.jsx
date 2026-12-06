@@ -4,6 +4,7 @@ import Generate from './Generate'
 import Onboarding from './Onboarding'
 import Search from './Search'
 import Market from './Market'
+import ReconcileWatcher from './ReconcilePanel'
 import PlatformDetail from './PlatformDetail'
 import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
@@ -67,6 +68,7 @@ export default function App({ user, onSignOut }) {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
+      <ReconcileWatcher ext={ext} prefs={prefs} setPrefs={setPrefs} resume={resume} setResume={setResume} />
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
           <div>

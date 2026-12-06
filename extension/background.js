@@ -189,6 +189,38 @@ async function cathoApply(steps) {
   return job
 }
 
+// ---- Perfil completo para comparar com o currículo base (só leitura) ----
+const LI_SECTIONS = ['experience', 'education', 'certifications', 'courses', 'languages']
+async function profileFull(platform) {
+  if (platform === 'linkedin') {
+    const snap = (await get('snapshots', {})).linkedin
+    const slug = snap?.slug || 'me'
+    const tab = await chrome.tabs.create({ url: `https://www.linkedin.com/in/${slug}/details/experience/`, active: false })
+    const sections = {}
+    try {
+      await waitTabComplete(tab.id); await sleep(2500)
+      for (const sec of LI_SECTIONS) {
+        if (sec !== 'experience') { await goto(tab.id, `https://www.linkedin.com/in/${slug}/details/${sec}/`) }
+        const r = await sendToTab(tab.id, { type: 'lidetails:read' })
+        sections[sec] = r?.ok ? r.text : ''
+        await sleep(1200 + Math.random() * 800)
+      }
+    } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+    return { platform, sections, at: new Date().toISOString() }
+  }
+  if (platform === 'catho') {
+    const r = await cathoRead()
+    if (!r?.id) return { platform, error: r?.error || 'não consegui ler a Catho' }
+    return { platform, sections: {
+      experience: r.experiences.map((e) => `${e.role} – ${e.company}`).join('\n'),
+      education: r.educations.map((e) => `${e.course} – ${e.school}`).join('\n'),
+      languages: r.languages.map((l) => l.label).join('\n'),
+      summary: r.summary, additional: r.additional,
+    }, at: new Date().toISOString() }
+  }
+  return { platform, error: 'leitura completa ainda não disponível para esta plataforma' }
+}
+
 // ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
 async function marketFetch(terms) {
   const out = []
@@ -270,6 +302,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'skillsjob:get': return get('skillsJob', null)
       case 'market:fetch': return marketFetch(msg.terms)
       case 'catho:read': return cathoRead()
+      case 'profile:full': return profileFull(msg.platform)
       case 'catho:apply': {
         const cur = await get('cathoJob', null)
         if (cur?.running) return { ok: false, error: 'já existe um ajuste em andamento' }

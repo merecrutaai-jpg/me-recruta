@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { linkedinAdvice, focusRole } from './linkedinAdvice'
 import SkillsPanel from './SkillsPanel'
 import CathoPanel from './CathoPanel'
+import { RECONCILE_PLATFORMS } from './ReconcilePanel'
 
 const LEVEL = {
   atencao: { label: 'Atenção', cls: 'border-red-200 bg-red-50', dot: 'bg-red-500' },
@@ -53,6 +54,13 @@ export default function PlatformDetail({ platform, status, ext, prefs, setPrefs,
         </header>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+          {RECONCILE_PLATFORMS[platform.id] && ext.installed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <span className="text-slate-600">Tem algo no {platform.name} (experiência, formação, curso, idioma) que falta no currículo base?</span>
+              <button onClick={() => window.dispatchEvent(new CustomEvent('mr:reconcile', { detail: platform.id }))}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium">Comparar com meu currículo</button>
+            </div>
+          )}
           {platform.id === 'catho' && ext.installed ? (
             <CathoPanel ext={ext} prefs={prefs} setPrefs={setPrefs} skills={skills} resume={resume} />
           ) : platform.id !== 'linkedin' ? (

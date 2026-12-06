@@ -56,6 +56,7 @@ export default function useExtension() {
     applySkills: (plan) => request('skills:apply', { plan }),
     marketFetch: (terms) => request('market:fetch', { terms }),
     cathoJob,
+    profileFull: (platform) => request('profile:full', { platform }),
     cathoRead: () => request('catho:read'),
     cathoApply: (steps) => request('catho:apply', { steps }),
     cathoJobGet: async () => { const j = await request('cathojob:get'); setCathoJob(j || null); return j },
