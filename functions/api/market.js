@@ -5,9 +5,9 @@
 import { json, clip, norm, requireUser, runJson } from '../../lib/ai.js'
 
 // Chave sem gênero: "Engenheira de Software" e "Engenheiro(a) de Software" viram a mesma.
-const key = (s) => norm(s).replace(/[^a-z0-9#+ ]/g, ' ').split(/\s+/).filter((w) => w && !['de', 'da', 'do', 'em', 'e', 'a', 'o'].includes(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o)$/, '') : w)).join(' ')
+const key = (s) => norm(s).replace(/\binteligencia artificial\b/g, 'ia').replace(/\bai\b/g, 'ia').replace(/[^a-z0-9#+ ]/g, ' ').split(/\s+/).filter((w) => w && !['de', 'da', 'do', 'em', 'e', 'a', 'o'].includes(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o)$/, '') : w)).join(' ')
 // Termos só com palavras genéricas pegam outras profissões ("Analista de Desenvolvimento").
-const GENERIC = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'assistente', 'coordenador', 'gerente', 'tecnic', 'auxiliar', 'supervisor', 'lider', 'sistem', 'projet', 'senior', 'pleno', 'junior'])
+const GENERIC = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'assistente', 'coordenador', 'gerente', 'tecnic', 'auxiliar', 'supervisor', 'lider', 'sistem', 'projet', 'senior', 'pleno', 'junior', 'engineer', 'developer', 'analyst', 'specialist', 'engenheir', 'engenhari'])
 // Lacuna que aparece no currículo não é lacuna (ex.: IA diz "Angular" e o currículo tem "AngularJS").
 const VAGUE = new Set(['experiencia', 'conhecimento', 'conhecimentos', 'especificas', 'especifica', 'especificos', 'ferramentas', 'avancado', 'avancada', 'avancados', 'solida', 'dominio', 'pratica', 'vivencia', 'com', 'para', 'sobre', 'boas', 'praticas', 'nivel', 'grande', 'porte'])
 export function realGaps(resume, gaps) {

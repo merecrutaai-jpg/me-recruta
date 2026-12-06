@@ -54,7 +54,7 @@ const median = (arr) => {
 
 // Vaga relevante = o título contém todas as palavras do termo (ignora gênero e "de/da/em").
 const STOP = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'e', 'para', 'a', 'o', 'com', 'pessoa'])
-const stems = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(full|front|back)[\s-]+(stack|end)\b/g, '$1$2').replace(/[^a-z0-9#+]+/g, ' ').split(' ')
+const stems = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(full|front|back)[\s-]+(stack|end)\b/g, '$1$2').replace(/\binteligencia artificial\b/g, 'ia').replace(/\bai\b/g, 'ia').replace(/[^a-z0-9#+]+/g, ' ').split(' ')
   .filter((w) => w && !STOP.has(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o|es|s)$/, '') : w))
 export function relevant(title, term) {
   const t = stems(title)
