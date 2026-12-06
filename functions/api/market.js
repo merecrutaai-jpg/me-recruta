@@ -6,7 +6,8 @@ import { json, clip, requireUser, runJson } from '../../lib/ai.js'
 
 function rolesPrompt({ resume, focus, skills }) {
   return `Você é especialista em recrutamento no Brasil. Leia o currículo e indique de 4 a 6 cargos para os quais a pessoa tem MAIS aderência hoje, considerando cargos atuais (peso maior) e anteriores, e a vaga de foco atual se fizer sentido.
-Para cada cargo, dê 1 a 3 termos de busca curtos como aparecem em sites de vagas brasileiros (ex.: "Product Owner", "PO", "Product Manager").
+Para cada cargo, dê 1 a 2 termos de busca como aparecem nos TÍTULOS de vagas brasileiras, no masculino ou neutro (ex.: "Engenheiro de Software", "Product Owner").
+Os termos devem ser específicos da área: evite termos genéricos que pegam outras profissões (ex.: use "Analista de Desenvolvimento de Sistemas", não "Analista de Desenvolvimento").
 Não invente experiência. Motivo em até 20 palavras.
 
 VAGA DE FOCO ATUAL: ${focus || '(nenhuma)'}
@@ -47,7 +48,7 @@ export async function onRequestPost({ request, env }) {
       const { model, data } = await runJson(env.AI, rolesPrompt({ resume, focus: clip(body.focus, 120), skills }), { maxTokens: 1500 })
       const cargos = (data?.cargos || []).map((c) => ({
         cargo: clip(c?.cargo, 80).trim(),
-        termos: (Array.isArray(c?.termos) ? c.termos : []).map((t) => clip(t, 60).trim()).filter(Boolean).slice(0, 3),
+        termos: (Array.isArray(c?.termos) ? c.termos : []).map((t) => clip(t, 60).trim()).filter(Boolean).slice(0, 2),
         senioridade: clip(c?.senioridade, 40),
         motivo: clip(c?.motivo, 200),
       })).filter((c) => c.cargo).slice(0, 6)

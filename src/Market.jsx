@@ -32,7 +32,10 @@ function mergeRole(cargo, summaries) {
   return {
     cargo,
     gupyTotal: best('gupyTotal'),
+    gupyMore: s.some((x) => x.gupyMore),
     cathoTotal: best('cathoTotal'),
+    cathoEstimated: s.some((x) => x.cathoEstimated),
+    ignored: s.reduce((a, x) => a + (x.ignored || 0), 0),
     openings: best('gupyTotal') + best('cathoTotal'),
     salary: salaries.length ? pick.salary : { n: 0, sample: s.reduce((a, x) => a + (x.salary.sample || 0), 0) },
     workplace: s.find((x) => x.workplace)?.workplace || null,
@@ -192,7 +195,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                         {r.senioridade && <div className="text-xs text-slate-400">{r.senioridade}</div>}
                       </td>
                       <td className="px-4 py-3 tabular-nums">
-                        {r.d ? <>{r.d.openings.toLocaleString('pt-BR')}<div className="text-xs text-slate-400">Gupy {r.d.gupyTotal ?? '—'} · Catho {r.d.cathoTotal ?? '—'}</div></> : '—'}
+                        {r.d ? <>{r.d.openings.toLocaleString('pt-BR')}{r.d.gupyMore ? '+' : ''}<div className="text-xs text-slate-400">Gupy {r.d.gupyTotal ?? '—'}{r.d.gupyMore ? '+' : ''} · Catho {r.d.cathoEstimated ? '≈' : ''}{r.d.cathoTotal ?? '—'}</div></> : '—'}
                       </td>
                       <td className="px-4 py-3 tabular-nums">
                         {r.d?.salary?.n ? <>{brl(r.d.salary.median)}<div className="text-xs text-slate-400">{brl(r.d.salary.min)} – {brl(r.d.salary.max)} · {r.d.salary.n} de {r.d.salary.sample} vagas divulgam</div></>
@@ -244,7 +247,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-xs text-slate-500">
-              Dados de {fmt(state.at)}: vagas abertas na Gupy e na Catho (busca pelo nome do cargo; salário só das vagas da Catho que divulgam valor).
+              Dados de {fmt(state.at)}: vagas abertas na Gupy e na Catho cujo título contém o cargo (vagas de outras áreas que só citam as palavras são descartadas; na Catho, ≈ = estimado pela 1ª página). Salário só das vagas da Catho que divulgam valor.
               Aderência estimada pela IA a partir do seu currículo. Chances = 70% aderência + 30% volume de vagas — é uma estimativa para priorizar, não garantia.
             </p>
             <button disabled={!sel.size} onClick={apply} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">

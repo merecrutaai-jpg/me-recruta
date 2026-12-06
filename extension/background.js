@@ -192,15 +192,22 @@ async function cathoApply(steps) {
 // ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
 async function marketFetch(terms) {
   const out = []
-  for (const term of (terms || []).slice(0, 8)) {
+  for (const term of (terms || []).slice(0, 12)) {
     const q = encodeURIComponent(term)
     const r = { term }
     try {
-      const g = await fetch(`https://portal.gupy.io/api/job-search/jobs?jobName=${q}&limit=100&offset=0`, { credentials: 'omit' })
-      const j = await g.json()
+      let jobs = [], total = 0, more = false
+      for (let off = 0; off < 300; off += 100) { // até 3 páginas por termo
+        const j = await fetch(`https://portal.gupy.io/api/job-search/jobs?jobName=${q}&limit=100&offset=${off}`, { credentials: 'omit' }).then((x) => x.json())
+        const page = j?.data || []
+        jobs = jobs.concat(page); total = j?.pagination?.total ?? jobs.length
+        more = page.length === 100 && off + 100 >= 300
+        if (page.length < 100) break
+        await sleep(400)
+      }
       r.gupy = {
-        total: j?.pagination?.total ?? (j?.data || []).length,
-        jobs: (j?.data || []).map((x) => ({ name: x.name, company: x.careerPageName, city: x.city, state: x.state, workplace: x.workplaceType, date: x.publishedDate, url: x.jobUrl, type: x.type })),
+        total, more,
+        jobs: jobs.map((x) => ({ name: x.name, company: x.careerPageName, city: x.city, state: x.state, workplace: x.workplaceType, date: x.publishedDate, url: x.jobUrl, type: x.type })),
       }
     } catch (e) { r.gupy = { error: String(e?.message || e) } }
     try {

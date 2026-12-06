@@ -52,25 +52,45 @@ const median = (arr) => {
   return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2)
 }
 
+// Vaga relevante = o título contém todas as palavras do termo (ignora gênero e "de/da/em").
+const STOP = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'e', 'para', 'a', 'o', 'com', 'pessoa'])
+const stems = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(full|front|back)[\s-]+(stack|end)\b/g, '$1$2').replace(/[^a-z0-9#+]+/g, ' ').split(' ')
+  .filter((w) => w && !STOP.has(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o|es|s)$/, '') : w))
+export function relevant(title, term) {
+  const t = stems(title)
+  return stems(term).every((w) => t.some((x) => x.startsWith(w)))
+}
+
 const topN = (items, n = 5) => Object.entries(items.reduce((acc, x) => { if (x) acc[x] = (acc[x] || 0) + 1; return acc }, {}))
   .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => ({ k, v }))
 
 export function summarize(raw) {
-  const gupyJobs = (raw.gupy?.jobs || []).filter((j) => j.type !== 'vacancy_type_talent_pool')
-  const catho = parseCatho(raw.catho?.html)
+  const rel = (j) => relevant(j.name, raw.term)
+  const gupyAll = (raw.gupy?.jobs || []).filter((j) => j.type !== 'vacancy_type_talent_pool')
+  const gupyJobs = gupyAll.filter(rel)
+  const cathoParsed = parseCatho(raw.catho?.html)
+  const catho = { ...cathoParsed, jobs: cathoParsed.jobs.filter(rel) }
+  // A Catho só mostra 20 vagas por página: o total relevante é estimado pela proporção da 1ª página.
+  const cathoShare = cathoParsed.jobs.length ? catho.jobs.length / cathoParsed.jobs.length : 1
+  const cathoTotal = cathoParsed.total == null ? null : Math.round(cathoParsed.total * cathoShare)
+  const gupyTotal = raw.gupy?.error ? null : gupyJobs.length
   const salaries = catho.jobs.map((j) => j.salary).filter(Boolean)
   const wp = { remote: 0, hybrid: 0, 'on-site': 0 }
   for (const j of gupyJobs) if (j.workplace in wp) wp[j.workplace] += 1
   const wpTotal = wp.remote + wp.hybrid + wp['on-site']
+  const byDate = (a, b) => String(b.date || '').localeCompare(String(a.date || ''))
   const recent = [
-    ...gupyJobs.map((j) => ({ name: j.name, company: j.company, place: [j.city, j.state].filter(Boolean).join(' - '), url: j.url, source: 'Gupy', date: j.date })),
-    ...catho.jobs.map((j) => ({ name: j.name, company: j.company, place: j.city, url: j.url, source: 'Catho', salaryText: j.salaryText })),
+    ...gupyJobs.slice().sort(byDate).slice(0, 5).map((j) => ({ name: j.name, company: j.company, place: [j.city, j.state].filter(Boolean).join(' - '), url: j.url, source: 'Gupy', date: j.date })),
+    ...catho.jobs.slice(0, 5).map((j) => ({ name: j.name, company: j.company, place: j.city, url: j.url, source: 'Catho', salaryText: j.salaryText })),
   ].filter((j) => /^https:\/\//.test(j.url || '')).slice(0, 8)
   return {
     term: raw.term,
-    gupyTotal: raw.gupy?.error ? null : raw.gupy?.total ?? null,
-    cathoTotal: catho.total,
-    openings: (raw.gupy?.total || 0) + (catho.total || 0),
+    gupyTotal,
+    gupyMore: !!raw.gupy?.more,
+    cathoTotal,
+    cathoEstimated: cathoShare < 1,
+    ignored: (gupyAll.length - gupyJobs.length) + (cathoParsed.jobs.length - catho.jobs.length),
+    openings: (gupyTotal || 0) + (cathoTotal || 0),
     salary: { n: salaries.length, sample: catho.jobs.length, min: salaries.length ? Math.min(...salaries) : null, median: median(salaries), max: salaries.length ? Math.max(...salaries) : null },
     workplace: wpTotal ? { remote: Math.round((wp.remote / wpTotal) * 100), hybrid: Math.round((wp.hybrid / wpTotal) * 100), onsite: Math.round((wp['on-site'] / wpTotal) * 100), n: wpTotal } : null,
     companies: topN([...gupyJobs.map((j) => j.company), ...catho.jobs.map((j) => j.company)].filter((c) => c && c !== 'Confidencial')),
