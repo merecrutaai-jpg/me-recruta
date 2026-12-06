@@ -215,7 +215,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                       </td>
                       <td className="px-4 py-3">{r.f?.aderencia != null ? <Bar value={r.f.aderencia} tone="bg-sky-600" /> : <span className="text-slate-400">{r.d ? 'sem análise' : '—'}</span>}</td>
                       <td className="px-4 py-3">
-                        {r.ch ? <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${r.ch.label === 'Alta' ? 'bg-emerald-100 text-emerald-800' : r.ch.label === 'Média' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{r.ch.label} · {r.ch.score}</span> : '—'}
+                        {r.ch ? <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${r.ch.label === 'Alta' ? 'bg-emerald-100 text-emerald-800' : r.ch.label === 'Média' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{r.ch.label} · {r.ch.score}</span> : '—'}
                       </td>
                     </tr>
                     {open === r.cargo && (
