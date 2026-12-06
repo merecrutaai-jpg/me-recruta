@@ -3,6 +3,7 @@ import { PLATFORMS, STATUS } from './platforms'
 import Generate from './Generate'
 import Onboarding from './Onboarding'
 import Search from './Search'
+import Market from './Market'
 import PlatformDetail from './PlatformDetail'
 import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
@@ -10,7 +11,7 @@ import InstallExtension from './InstallExtension'
 import { FIELDS } from './Generate'
 import { useStored, getLocal, deleteMyData } from './supabase'
 
-const TABS = ['Painel', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
+const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
 
 export default function App({ user, onSignOut }) {
   const [tab, setTab] = useState('Painel')
@@ -103,6 +104,7 @@ export default function App({ user, onSignOut }) {
             <div className="mt-10"><Search resume={resume} filters={filters} setFilters={setFilters} roles={roles} setRoles={setRoles} /></div>
           </>
         )}
+        {tab === 'Mercado' && <Market ext={ext} prefs={prefs} setPrefs={setPrefs} skills={skills} resume={resume} goTo={setTab} />}
         {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} resume={resume} skills={skills} setSkills={setSkills} />}
         {tab === 'Plano por plataforma' && <Plan checks={checks} setChecks={setChecks} progress={progress} />}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
@@ -451,7 +453,7 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
           <select className={f} value={prefs.source} onChange={set('source')}>
             {['Currículo em anexo', 'LinkedIn', 'Site pessoal'].map((o) => <option key={o}>{o}</option>)}
           </select>) })}
-        {L({ label: 'Vaga de foco (a primeira é a principal; separe outras por vírgula)', wide: true, children: <input className={f} placeholder="Ex.: Analista de Atendimento ao Cliente, Suporte" value={prefs.roles} onChange={set('roles')} /> })}
+        <RoleChips prefs={prefs} setPrefs={setPrefs} />
         {L({ label: 'Perfil do LinkedIn', wide: true, children: <input className={f} placeholder="https://www.linkedin.com/in/seu-nome" value={prefs.linkedinUrl || ''} onChange={set('linkedinUrl')} /> })}
         {L({ label: 'Cidade para vaga presencial', children: <input className={f} placeholder="Cidade/UF" value={prefs.city} onChange={set('city')} /> })}
         {L({ label: 'Aceita remoto?', children: (
@@ -490,6 +492,36 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
           <p className="mt-2 text-xs text-slate-400">Para encerrar também a conta de login, escreva para merecrutaai@gmail.com.</p>
         </div>
       )}
+    </div>
+  )
+}
+
+function RoleChips({ prefs, setPrefs }) {
+  const [txt, setTxt] = useState('')
+  const sel = String(prefs.roles || '').split(',').map((s) => s.trim()).filter(Boolean)
+  const opts = [...new Set([...(prefs.marketRoles || []), ...sel])]
+  const save = (list) => setPrefs((p) => ({ ...p, roles: list.join(', ') }))
+  const toggle = (r) => save(sel.includes(r) ? sel.filter((x) => x !== r) : [...sel, r])
+  const main = (r) => save([r, ...sel.filter((x) => x !== r)])
+  const add = () => { const r = txt.trim(); if (r && !sel.includes(r)) save([...sel, r]); setTxt('') }
+  return (
+    <div className="text-sm md:col-span-2">
+      <span className="mb-1 block font-medium text-slate-600">Vagas de foco (marque quantas quiser; ★ = principal)</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {opts.map((r) => {
+          const on = sel.includes(r); const isMain = sel[0] === r
+          return (
+            <span key={r} className={`flex items-center gap-1 rounded-full border py-1 pl-1 pr-3 ${on ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-600'}`}>
+              <button type="button" title={isMain ? 'Vaga principal' : 'Tornar principal'} disabled={!on} onClick={() => main(r)}
+                className={`grid h-6 w-6 place-items-center rounded-full ${isMain ? 'text-amber-300' : on ? 'text-slate-400 hover:text-amber-200' : 'text-slate-300'}`}>★</button>
+              <button type="button" aria-pressed={on} onClick={() => toggle(r)}>{r}</button>
+            </span>
+          )
+        })}
+        <input value={txt} onChange={(e) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+          placeholder="Adicionar cargo" className="w-44 rounded-full border border-slate-300 px-3 py-1 outline-none focus:border-slate-900" />
+      </div>
+      {!prefs.marketRoles?.length && <p className="mt-1 text-xs text-slate-400">Dica: a aba Mercado sugere cargos pelo seu currículo e traz as opções para cá.</p>}
     </div>
   )
 }

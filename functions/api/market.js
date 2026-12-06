@@ -1,0 +1,79 @@
+// POST /api/market — análise de mercado a partir do currículo.
+//   mode "roles": sugere 4–6 cargos (com termos de busca) que combinam com o currículo.
+//   mode "fit":   dá a aderência (0–100) a cada cargo, usando títulos reais de vagas abertas.
+// Números de mercado (vagas, salários, modalidade) NÃO vêm da IA: vêm das vagas coletadas.
+import { json, clip, requireUser, runJson } from '../../lib/ai.js'
+
+function rolesPrompt({ resume, focus, skills }) {
+  return `Você é especialista em recrutamento no Brasil. Leia o currículo e indique de 4 a 6 cargos para os quais a pessoa tem MAIS aderência hoje, considerando cargos atuais (peso maior) e anteriores, e a vaga de foco atual se fizer sentido.
+Para cada cargo, dê 1 a 3 termos de busca curtos como aparecem em sites de vagas brasileiros (ex.: "Product Owner", "PO", "Product Manager").
+Não invente experiência. Motivo em até 20 palavras.
+
+VAGA DE FOCO ATUAL: ${focus || '(nenhuma)'}
+HABILIDADES CONFIRMADAS: ${skills.join(', ') || '(nenhuma)'}
+CURRÍCULO:
+"""${clip(resume, 9000)}"""
+
+Responda só JSON: {"cargos":[{"cargo":"","termos":[""],"senioridade":"","motivo":""}]}`
+}
+
+function fitPrompt({ resume, skills, roles }) {
+  const lista = roles.map((r, i) => `${i + 1}. ${r.cargo} — exemplos de vagas abertas hoje: ${r.titulos.slice(0, 10).join('; ') || '(sem exemplos)'}`).join('\n')
+  return `Você é especialista em recrutamento no Brasil. Para cada cargo abaixo, estime a ADERÊNCIA (0 a 100) desta pessoa, comparando o currículo com o que esse tipo de vaga costuma exigir e com os títulos reais das vagas abertas.
+Considere senioridade, tempo de experiência no cargo, competências técnicas e de gestão. Seja realista: 85+ só quando o currículo cobre quase tudo.
+Liste até 4 competências que costumam ser pedidas e NÃO aparecem no currículo ("lacunas"), e até 4 pontos fortes do currículo para o cargo.
+
+HABILIDADES CONFIRMADAS: ${skills.join(', ') || '(nenhuma)'}
+CURRÍCULO:
+"""${clip(resume, 9000)}"""
+
+CARGOS:
+${lista}
+
+Responda só JSON: {"cargos":[{"cargo":"","aderencia":0,"motivo":"","fortes":[""],"lacunas":[""]}]}`
+}
+
+export async function onRequestPost({ request, env }) {
+  if (!env.AI) return json({ error: 'ia_nao_configurada' }, 503)
+  if (!(await requireUser(request))) return json({ error: 'login_necessario' }, 401)
+  let body
+  try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
+  const resume = String(body.resume || '')
+  if (!resume.trim()) return json({ error: 'curriculo_vazio' }, 400)
+  const skills = (Array.isArray(body.skills) ? body.skills : []).map(String).slice(0, 150)
+
+  try {
+    if (body.mode === 'roles') {
+      const { model, data } = await runJson(env.AI, rolesPrompt({ resume, focus: clip(body.focus, 120), skills }), { maxTokens: 1500 })
+      const cargos = (data?.cargos || []).map((c) => ({
+        cargo: clip(c?.cargo, 80).trim(),
+        termos: (Array.isArray(c?.termos) ? c.termos : []).map((t) => clip(t, 60).trim()).filter(Boolean).slice(0, 3),
+        senioridade: clip(c?.senioridade, 40),
+        motivo: clip(c?.motivo, 200),
+      })).filter((c) => c.cargo).slice(0, 6)
+      return json({ model, cargos })
+    }
+    if (body.mode === 'fit') {
+      const roles = (Array.isArray(body.roles) ? body.roles : []).slice(0, 8).map((r) => ({
+        cargo: clip(r?.cargo, 80), titulos: (Array.isArray(r?.titulos) ? r.titulos : []).map((t) => clip(t, 100)),
+      })).filter((r) => r.cargo)
+      if (!roles.length) return json({ error: 'sem_cargos' }, 400)
+      const { model, data } = await runJson(env.AI, fitPrompt({ resume, skills, roles }), { maxTokens: 2000 })
+      const byName = new Map((data?.cargos || []).map((c) => [String(c?.cargo || '').toLowerCase().trim(), c]))
+      const cargos = roles.map((r, i) => {
+        const c = byName.get(r.cargo.toLowerCase().trim()) || (data?.cargos || [])[i] || {}
+        return {
+          cargo: r.cargo,
+          aderencia: c.aderencia == null || isNaN(Number(c.aderencia)) ? null : Math.max(0, Math.min(100, Math.round(Number(c.aderencia)))),
+          motivo: clip(c.motivo, 220),
+          fortes: (c.fortes || []).map((x) => clip(x, 60)).slice(0, 4),
+          lacunas: (c.lacunas || []).map((x) => clip(x, 60)).slice(0, 4),
+        }
+      })
+      return json({ model, cargos })
+    }
+    return json({ error: 'modo_invalido' }, 400)
+  } catch (e) {
+    return json({ error: 'ia_falhou', message: String(e?.message || e).slice(0, 200) }, 502)
+  }
+}

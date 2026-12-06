@@ -1,0 +1,258 @@
+import { Fragment, useMemo, useState } from 'react'
+import { supabase, useStored } from './supabase'
+import { summarize, chanceScore, brl } from './market'
+import { focusRole } from './linkedinAdvice'
+import InstallExtension from './InstallExtension'
+
+const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
+const ERR = {
+  ia_nao_configurada: 'A IA não está ativa no site.', login_necessario: 'Sua sessão expirou. Saia e entre de novo.',
+  curriculo_vazio: 'Anexe o currículo primeiro.', ia_falhou: 'A IA não respondeu agora (pode ser o limite diário gratuito). Tente mais tarde.',
+}
+
+async function callMarket(body) {
+  const { data } = await supabase.auth.getSession()
+  const res = await fetch('/api/market', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session?.access_token || ''}` },
+    body: JSON.stringify(body),
+  })
+  const out = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(ERR[out.error] || out.message || 'Falha na análise.')
+  return out
+}
+
+// Junta os resultados de vários termos do mesmo cargo (ex.: "Product Owner" e "PO").
+function mergeRole(cargo, summaries) {
+  const s = summaries.filter(Boolean)
+  const best = (k) => Math.max(0, ...s.map((x) => x[k] || 0)) || null
+  const salaries = s.flatMap((x) => (x.salary.n ? [x.salary] : []))
+  const pick = s.slice().sort((a, b) => (b.salary.n || 0) - (a.salary.n || 0))[0]
+  const seen = new Set()
+  return {
+    cargo,
+    gupyTotal: best('gupyTotal'),
+    cathoTotal: best('cathoTotal'),
+    openings: best('gupyTotal') + best('cathoTotal'),
+    salary: salaries.length ? pick.salary : { n: 0, sample: s.reduce((a, x) => a + (x.salary.sample || 0), 0) },
+    workplace: s.find((x) => x.workplace)?.workplace || null,
+    cities: s[0]?.cities || [],
+    companies: s[0]?.companies || [],
+    titles: [...new Set(s.flatMap((x) => x.titles))].slice(0, 12),
+    recent: s.flatMap((x) => x.recent).filter((j) => (seen.has(j.url) ? false : seen.add(j.url))).slice(0, 8),
+    errors: s.flatMap((x) => x.errors),
+    terms: s.map((x) => x.term),
+  }
+}
+
+export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
+  const [state, setState] = useStored('er.market', { roles: [], data: {}, fit: {}, at: null })
+  const [sel, setSel] = useState(() => new Set(String(prefs.roles || '').split(',').map((s) => s.trim()).filter(Boolean)))
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const [newRole, setNewRole] = useState('')
+  const [open, setOpen] = useState(null)
+  const focus = focusRole(prefs)
+
+  const suggest = async () => {
+    setErr(''); setBusy('Lendo seu currículo e sugerindo cargos…')
+    try {
+      const out = await callMarket({ mode: 'roles', resume, focus, skills: skills.confirmed })
+      const roles = out.cargos.map((c) => ({ ...c, termos: c.termos.length ? c.termos : [c.cargo] }))
+      if (focus && !roles.some((r) => r.cargo.toLowerCase() === focus.toLowerCase())) roles.unshift({ cargo: focus, termos: [focus], motivo: 'Sua vaga de foco atual', senioridade: '' })
+      setState({ roles: roles.slice(0, 7), data: {}, fit: {}, at: null })
+    } catch (e) { setErr(e.message) }
+    setBusy('')
+  }
+
+  const analyze = async () => {
+    setErr('')
+    const roles = state.roles
+    if (!roles.length) return
+    setBusy(`Buscando vagas abertas na Gupy e na Catho (${roles.length} cargos)…`)
+    const terms = [...new Set(roles.flatMap((r) => r.termos.slice(0, 2)))]
+    const raw = await ext.marketFetch(terms)
+    if (!Array.isArray(raw)) { setErr('A extensão não respondeu. Recarregue a página e tente de novo.'); setBusy(''); return }
+    const byTerm = Object.fromEntries(raw.map((r) => [r.term, summarize(r)]))
+    const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).map((t) => byTerm[t]))]))
+    setState((s) => ({ ...s, data, at: new Date().toISOString() }))
+    setBusy('Calculando sua aderência a cada cargo…')
+    try {
+      const out = await callMarket({ mode: 'fit', resume, skills: skills.confirmed, roles: roles.map((r) => ({ cargo: r.cargo, titulos: data[r.cargo]?.titles || [] })) })
+      setState((s) => ({ ...s, fit: Object.fromEntries(out.cargos.map((c) => [c.cargo, c])) }))
+    } catch (e) { setErr(e.message) }
+    setBusy('')
+  }
+
+  const rows = useMemo(() => state.roles.map((r) => {
+    const d = state.data[r.cargo]
+    const f = state.fit[r.cargo]
+    const ch = d && f?.aderencia != null ? chanceScore(f.aderencia, d.openings) : null
+    return { ...r, d, f, ch }
+  }).sort((a, b) => (b.ch?.score ?? -1) - (a.ch?.score ?? -1)), [state])
+
+  const analyzed = rows.some((r) => r.d)
+  const bestSalary = rows.filter((r) => r.d?.salary?.median).sort((a, b) => b.d.salary.median - a.d.salary.median)[0]
+  const mostJobs = rows.filter((r) => r.d).sort((a, b) => b.d.openings - a.d.openings)[0]
+  const bestFit = rows.filter((r) => r.f?.aderencia != null).sort((a, b) => b.f.aderencia - a.f.aderencia)[0]
+
+  const toggle = (cargo) => setSel((s) => { const n = new Set(s); n.has(cargo) ? n.delete(cargo) : n.add(cargo); return n })
+  const apply = () => {
+    const ordered = rows.map((r) => r.cargo).filter((c) => sel.has(c))
+    const extra = [...sel].filter((c) => !ordered.includes(c))
+    setPrefs((p) => ({ ...p, roles: [...ordered, ...extra].join(', '), marketRoles: state.roles.map((r) => r.cargo) }))
+    goTo('Configurações')
+  }
+
+  const removeRole = (cargo) => setState((s) => ({ ...s, roles: s.roles.filter((r) => r.cargo !== cargo) }))
+  const addRole = () => {
+    const c = newRole.trim()
+    if (!c || state.roles.some((r) => r.cargo.toLowerCase() === c.toLowerCase())) return
+    setState((s) => ({ ...s, roles: [...s.roles, { cargo: c, termos: [c], motivo: 'Adicionado por você', senioridade: '' }] }))
+    setNewRole('')
+  }
+
+  const Bar = ({ value, tone }) => (
+    <div className="flex items-center gap-2">
+      <div className="h-2 w-20 rounded-full bg-slate-100"><div className={`h-2 rounded-full ${tone}`} style={{ width: `${value}%` }} /></div>
+      <span className="w-9 text-right tabular-nums">{value}%</span>
+    </div>
+  )
+
+  if (!ext.installed) {
+    return (
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
+        <h2 className="text-lg font-semibold text-slate-800">Mercado</h2>
+        <p>A análise de mercado lê as vagas abertas de hoje direto da Gupy e da Catho pelo seu navegador. Para isso, instale a extensão Me Recruta.</p>
+        <InstallExtension />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold">Mercado para o seu currículo</h2>
+            <p className="text-sm text-slate-500">Vagas abertas hoje na Gupy e na Catho, salários divulgados pelas empresas e a sua aderência a cada cargo.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button disabled={!!busy} onClick={suggest} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50">
+              {state.roles.length ? 'Sugerir cargos de novo' : 'Sugerir cargos pelo meu currículo'}
+            </button>
+            <button disabled={!!busy || !state.roles.length} onClick={analyze} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+              {analyzed ? 'Atualizar análise' : 'Buscar vagas e analisar'}
+            </button>
+          </div>
+        </div>
+
+        {state.roles.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {state.roles.map((r) => (
+              <span key={r.cargo} title={r.motivo} className="flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-1 pl-3 pr-1 text-sm">
+                {r.cargo}
+                <button onClick={() => removeRole(r.cargo)} aria-label={`Tirar ${r.cargo}`} className="grid h-6 w-6 place-items-center rounded-full text-slate-400 hover:bg-slate-200">×</button>
+              </span>
+            ))}
+            <input value={newRole} onChange={(e) => setNewRole(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addRole()}
+              placeholder="Adicionar cargo" className="w-44 rounded-full border border-slate-300 px-3 py-1 text-sm outline-none focus:border-slate-900" />
+          </div>
+        )}
+        {busy && <p className="mt-3 text-sm text-sky-700">{busy}</p>}
+        {err && <p className="mt-3 text-sm text-red-700">{err}</p>}
+      </section>
+
+      {analyzed && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            {[['Maior aderência', bestFit, bestFit && `${bestFit.f.aderencia}%`],
+              ['Mais vagas abertas', mostJobs, mostJobs && `${mostJobs.d.openings.toLocaleString('pt-BR')} vagas`],
+              ['Melhor salário (mediana)', bestSalary, bestSalary && brl(bestSalary.d.salary.median)]].map(([label, r, v]) => (
+              <div key={label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="text-sm text-slate-500">{label}</div>
+                <div className="mt-1 text-2xl font-bold">{v || '—'}</div>
+                <div className="text-sm text-slate-600">{r?.cargo || 'sem dados'}</div>
+              </div>
+            ))}
+          </div>
+
+          <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+            <table className="stack w-full text-left text-sm">
+              <thead className="bg-slate-50 text-slate-500">
+                <tr>{['', 'Cargo', 'Vagas abertas', 'Salário (mediana · faixa)', 'Modalidade', 'Sua aderência', 'Chances'].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <Fragment key={r.cargo}>
+                    <tr className="border-t border-slate-100 align-top">
+                      <td className="px-4 py-3"><input type="checkbox" aria-label={`Selecionar ${r.cargo}`} className="h-4 w-4 accent-slate-900" checked={sel.has(r.cargo)} onChange={() => toggle(r.cargo)} /></td>
+                      <td className="px-4 py-3">
+                        <button onClick={() => setOpen(open === r.cargo ? null : r.cargo)} className="text-left font-semibold text-slate-800 hover:underline">{r.cargo}</button>
+                        {r.senioridade && <div className="text-xs text-slate-400">{r.senioridade}</div>}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {r.d ? <>{r.d.openings.toLocaleString('pt-BR')}<div className="text-xs text-slate-400">Gupy {r.d.gupyTotal ?? '—'} · Catho {r.d.cathoTotal ?? '—'}</div></> : '—'}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {r.d?.salary?.n ? <>{brl(r.d.salary.median)}<div className="text-xs text-slate-400">{brl(r.d.salary.min)} – {brl(r.d.salary.max)} · {r.d.salary.n} de {r.d.salary.sample} vagas divulgam</div></>
+                          : <span className="text-slate-400">{r.d ? 'nenhuma vaga divulgou' : '—'}</span>}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {r.d?.workplace ? <>Remoto {r.d.workplace.remote}% · Híbrido {r.d.workplace.hybrid}% · Presencial {r.d.workplace.onsite}%</> : '—'}
+                      </td>
+                      <td className="px-4 py-3">{r.f?.aderencia != null ? <Bar value={r.f.aderencia} tone="bg-sky-600" /> : <span className="text-slate-400">{r.d ? 'sem análise' : '—'}</span>}</td>
+                      <td className="px-4 py-3">
+                        {r.ch ? <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${r.ch.label === 'Alta' ? 'bg-emerald-100 text-emerald-800' : r.ch.label === 'Média' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{r.ch.label} · {r.ch.score}</span> : '—'}
+                      </td>
+                    </tr>
+                    {open === r.cargo && (
+                      <tr key={`${r.cargo}-d`} className="bg-slate-50/60">
+                        <td colSpan={7} className="px-4 py-4">
+                          <div className="grid gap-4 text-sm md:grid-cols-3">
+                            <div>
+                              <h4 className="mb-1 font-semibold">Por que</h4>
+                              <p className="text-slate-600">{r.f?.motivo || r.motivo || '—'}</p>
+                              {r.f?.fortes?.length > 0 && <p className="mt-2"><strong className="text-emerald-700">Pontos fortes:</strong> {r.f.fortes.join(', ')}</p>}
+                              {r.f?.lacunas?.length > 0 && <p className="mt-1"><strong className="text-amber-700">Costumam pedir e não está no currículo:</strong> {r.f.lacunas.join(', ')}</p>}
+                            </div>
+                            <div>
+                              <h4 className="mb-1 font-semibold">Onde estão as vagas</h4>
+                              <p className="text-slate-600">{r.d?.cities?.map((c) => `${c.k} (${c.v})`).join(', ') || '—'}</p>
+                              <h4 className="mb-1 mt-3 font-semibold">Empresas contratando</h4>
+                              <p className="text-slate-600">{r.d?.companies?.map((c) => c.k).join(', ') || '—'}</p>
+                            </div>
+                            <div>
+                              <h4 className="mb-1 font-semibold">Vagas abertas agora</h4>
+                              <ul className="space-y-1">
+                                {(r.d?.recent || []).map((j) => (
+                                  <li key={j.url}><a href={j.url} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{j.name}</a>
+                                    <span className="text-xs text-slate-400"> · {j.source}{j.company ? ` · ${j.company}` : ''}{j.place ? ` · ${j.place}` : ''}{j.salaryText ? ` · ${j.salaryText}` : ''}</span></li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                          {r.d?.errors?.length > 0 && <p className="mt-2 text-xs text-red-600">{r.d.errors.join(' · ')}</p>}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <p className="text-xs text-slate-500">
+              Dados de {fmt(state.at)}: vagas abertas na Gupy e na Catho (busca pelo nome do cargo; salário só das vagas da Catho que divulgam valor).
+              Aderência estimada pela IA a partir do seu currículo. Chances = 70% aderência + 30% volume de vagas — é uma estimativa para priorizar, não garantia.
+            </p>
+            <button disabled={!sel.size} onClick={apply} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+              Aplicar {sel.size ? `${sel.size} cargo(s)` : ''} nas Configurações
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

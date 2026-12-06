@@ -1,26 +1,7 @@
+import { json, norm, clip, withTimeout, requireUser, runJson, MODELS } from '../../lib/ai.js'
 // POST /api/skills — analisa as competências do LinkedIn contra o currículo e a vaga de foco.
 // IA gratuita: Cloudflare Workers AI (binding "AI" configurado no projeto Pages).
 // Só para usuários logados no Me Recruta (token do Supabase), para não gastar a cota à toa.
-const SUPABASE_URL = 'https://tlteiptioeesaegmibsq.supabase.co'
-const SUPABASE_KEY = 'sb_publishable_l7RCv5JapW1o-E-6eeWw3w_3n8PIGtn'
-
-// Modelos tentados em ordem (catálogo muda; se um sair, cai para o próximo).
-// Mais rápidos primeiro (modelos que "pensam" demoram demais para uma tela interativa).
-// Medido em 06/12/2026 no plano gratuito: Llama 4 Scout responde em <1s; Gemma 4 e Qwen 3.8
-// gastam a resposta "pensando" (texto vazio); DeepSeek v4.1 não está no plano gratuito.
-const MODELS = [
-  '@cf/meta/llama-4-scout-17b-16e-instruct',
-  '@cf/google/gemma-4-26b-a4b-it',
-  '@cf/qwen/qwen3.8-27b',
-]
-const PER_MODEL_MS = 40000
-const TOTAL_MS = 85000
-const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`tempo esgotado (${ms / 1000}s)`)), ms))])
-
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } })
-const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
-const clip = (s, n) => String(s || '').slice(0, n)
-
 function buildPrompt({ resume, experience, focus, linkedinSkills, confirmed, notes }) {
   return `Você é especialista em recrutamento no Brasil e em perfis do LinkedIn.
 Tarefa: decidir quais competências esta pessoa deve manter, remover e adicionar no LinkedIn para ficar coerente com a VAGA DE FOCO, considerando cargos atuais (peso maior) e antigos (peso menor, mas contam se ainda relevantes).
@@ -51,46 +32,10 @@ Responda APENAS com JSON válido, sem texto antes ou depois:
 {"manter":[{"nome":"","motivo":""}],"remover":[{"nome":"","motivo":""}],"adicionar":[{"nome":"","motivo":"","cargos":[""]}],"confirmar":[{"nome":"","motivo":""}],"destaque":[""],"resumo":""}`
 }
 
-function extractJson(text) {
-  const t = String(text || '').replace(/<think>[\s\S]*?<\/think>/g, '')
-  const start = t.indexOf('{'), end = t.lastIndexOf('}')
-  if (start < 0 || end <= start) throw new Error('sem JSON')
-  return JSON.parse(t.slice(start, end + 1))
-}
-
-async function runModel(ai, prompt) {
-  let lastErr
-  const t0 = Date.now()
-  const tried = []
-  for (const model of MODELS) {
-    const left = TOTAL_MS - (Date.now() - t0)
-    if (left < 8000) break
-    try {
-      const out = await withTimeout(ai.run(model, {
-        messages: [
-          { role: 'system', content: 'Responda somente com JSON válido, sem explicações e sem raciocínio visível.' },
-          { role: 'user', content: prompt },
-        ],
-        max_tokens: 2500,
-        temperature: 0.2,
-      }), Math.min(PER_MODEL_MS, left))
-      const msg = out?.choices?.[0]?.message
-      const text = typeof out === 'string' ? out : (out?.response || msg?.content || msg?.reasoning_content || '')
-      if (!text || (typeof text === 'string' && !text.includes('{'))) throw new Error('resposta vazia')
-      const data = typeof text === 'object' ? text : extractJson(text)
-      return { model, data, tried }
-    } catch (e) { lastErr = e; tried.push(`${model.split('/').pop()}: ${String(e?.message || e).slice(0, 80)}`) }
-  }
-  throw new Error(tried.join(' | ') || String(lastErr?.message || 'nenhum modelo respondeu'))
-}
-
 export async function onRequestPost({ request, env }) {
   if (!env.AI) return json({ error: 'ia_nao_configurada', message: 'Ative o Workers AI (binding "AI") no projeto Pages.' }, 503)
 
-  const auth = request.headers.get('authorization') || ''
-  if (!/^Bearer\s+\S+/.test(auth)) return json({ error: 'login_necessario' }, 401)
-  const who = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_KEY, authorization: auth } })
-  if (!who.ok) return json({ error: 'login_necessario' }, 401)
+  if (!(await requireUser(request))) return json({ error: 'login_necessario' }, 401)
 
   let body
   try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
@@ -114,7 +59,7 @@ export async function onRequestPost({ request, env }) {
   if (!linkedinSkills.length) return json({ error: 'lista_vazia' }, 400)
 
   let result
-  try { result = await runModel(env.AI, buildPrompt(input)) } catch (e) {
+  try { result = await runJson(env.AI, buildPrompt(input)) } catch (e) {
     return json({ error: 'ia_falhou', message: String(e?.message || e).slice(0, 200) }, 502)
   }
 

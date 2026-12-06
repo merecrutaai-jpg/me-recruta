@@ -1,0 +1,92 @@
+// Transforma os dados coletados pela extensão (Gupy JSON + HTML da Catho) em números por cargo.
+// Nada é estimado aqui: salário só entra quando a vaga divulga um valor.
+
+// "R$ 5.500" | "A partir de R$ 9.000,00" | "De R$ 3.000,00 a R$ 4.000,00" | "Até R$ 7.000" | "A combinar"
+export function parseSalary(text) {
+  const t = String(text || '')
+  if (/a combinar/i.test(t)) return null
+  const nums = [...t.matchAll(/R\$\s?([\d.]+(?:,\d{1,2})?)/g)].map((m) => Number(m[1].replace(/\./g, '').replace(',', '.')))
+    .filter((n) => n >= 800 && n <= 100000)
+  if (!nums.length) return null
+  if (nums.length >= 2) return Math.round((nums[0] + nums[1]) / 2)
+  return nums[0]
+}
+
+export function parseCatho(html, baseUrl = 'https://www.catho.com.br') {
+  if (!html) return { total: null, jobs: [] }
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const totalTxt = [...doc.querySelectorAll('p')].map((p) => p.textContent.replace(/\s+/g, ' ').trim()).find((t) => /^\d[\d.]*\s+resultados?$/i.test(t))
+  const total = totalTxt ? Number(totalTxt.replace(/\D/g, '')) : null
+  const seen = new Set()
+  const jobs = []
+  for (const a of doc.querySelectorAll('h2 a[href*="/vagas/"], h3 a[href*="/vagas/"]')) {
+    const href = a.getAttribute('href') || ''
+    if (!/\/vagas\/[^/]+\/\d+/.test(href) || seen.has(href)) continue
+    seen.add(href)
+    const card = a.closest('article, li') || a.parentElement?.parentElement
+    const lines = (card?.textContent || '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    const salaryLine = lines.find((l) => /R\$|a combinar/i.test(l)) || ''
+    const flat = (card?.textContent || '').replace(/\s+/g, ' ')
+    const loc = flat.match(/\d+\s+vagas?\s*-\s*([\p{Lu}][\p{L}' ]+?)(?=\s*(?:R\$|A [Cc]ombinar|A partir|De R\$|Até|Suas chances|Empresa|$))/u)
+    const dateLine = lines.find((l) => /^Publicada em/i.test(l)) || ''
+    const name = a.textContent.replace(/\s+/g, ' ').trim()
+    const after = flat.slice(flat.indexOf(name) + name.length)
+    const company = ((after.match(/^\s*(.+?)\s+\d+\s+vagas?\s*-/) || [])[1] || '').replace(/\s*Por que\?\s*/, '').trim()
+    jobs.push({
+      name,
+      company: /^(empresa confidencial|cliente)$/i.test(company) ? 'Confidencial' : company.slice(0, 80),
+      url: new URL(href, baseUrl).href,
+      salaryText: salaryLine,
+      salary: parseSalary(salaryLine),
+      city: loc ? loc[1].trim() : '',
+      date: dateLine.replace(/^Publicada em\s*/i, ''),
+    })
+  }
+  return { total, jobs }
+}
+
+const median = (arr) => {
+  if (!arr.length) return null
+  const s = [...arr].sort((a, b) => a - b)
+  const m = Math.floor(s.length / 2)
+  return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2)
+}
+
+const topN = (items, n = 5) => Object.entries(items.reduce((acc, x) => { if (x) acc[x] = (acc[x] || 0) + 1; return acc }, {}))
+  .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => ({ k, v }))
+
+export function summarize(raw) {
+  const gupyJobs = (raw.gupy?.jobs || []).filter((j) => j.type !== 'vacancy_type_talent_pool')
+  const catho = parseCatho(raw.catho?.html)
+  const salaries = catho.jobs.map((j) => j.salary).filter(Boolean)
+  const wp = { remote: 0, hybrid: 0, 'on-site': 0 }
+  for (const j of gupyJobs) if (j.workplace in wp) wp[j.workplace] += 1
+  const wpTotal = wp.remote + wp.hybrid + wp['on-site']
+  const recent = [
+    ...gupyJobs.map((j) => ({ name: j.name, company: j.company, place: [j.city, j.state].filter(Boolean).join(' - '), url: j.url, source: 'Gupy', date: j.date })),
+    ...catho.jobs.map((j) => ({ name: j.name, company: j.company, place: j.city, url: j.url, source: 'Catho', salaryText: j.salaryText })),
+  ].filter((j) => /^https:\/\//.test(j.url || '')).slice(0, 8)
+  return {
+    term: raw.term,
+    gupyTotal: raw.gupy?.error ? null : raw.gupy?.total ?? null,
+    cathoTotal: catho.total,
+    openings: (raw.gupy?.total || 0) + (catho.total || 0),
+    salary: { n: salaries.length, sample: catho.jobs.length, min: salaries.length ? Math.min(...salaries) : null, median: median(salaries), max: salaries.length ? Math.max(...salaries) : null },
+    workplace: wpTotal ? { remote: Math.round((wp.remote / wpTotal) * 100), hybrid: Math.round((wp.hybrid / wpTotal) * 100), onsite: Math.round((wp['on-site'] / wpTotal) * 100), n: wpTotal } : null,
+    companies: topN([...gupyJobs.map((j) => j.company), ...catho.jobs.map((j) => j.company)].filter((c) => c && c !== 'Confidencial')),
+    cities: topN([...gupyJobs.map((j) => j.city || j.state), ...catho.jobs.map((j) => j.city)]),
+    titles: [...gupyJobs.map((j) => j.name), ...catho.jobs.map((j) => j.name)].slice(0, 15),
+    recent,
+    errors: [raw.gupy?.error && `Gupy: ${raw.gupy.error}`, raw.catho?.error && `Catho: ${raw.catho.error}`].filter(Boolean),
+    cathoUrl: raw.catho?.url || '',
+  }
+}
+
+// Chances: estimativa simples e transparente — 70% aderência + 30% volume de vagas abertas.
+export function chanceScore(aderencia, openings) {
+  const volume = Math.min(100, Math.round((Math.log10((openings || 0) + 1) / Math.log10(500)) * 100))
+  const score = Math.round((Number(aderencia) || 0) * 0.7 + volume * 0.3)
+  return { score, volume, label: score >= 70 ? 'Alta' : score >= 45 ? 'Média' : 'Baixa' }
+}
+
+export const brl = (n) => (n == null ? '—' : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }))

@@ -135,6 +135,30 @@ async function applySkills(plan) {
   return job
 }
 
+// ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
+async function marketFetch(terms) {
+  const out = []
+  for (const term of (terms || []).slice(0, 8)) {
+    const q = encodeURIComponent(term)
+    const r = { term }
+    try {
+      const g = await fetch(`https://portal.gupy.io/api/job-search/jobs?jobName=${q}&limit=100&offset=0`, { credentials: 'omit' })
+      const j = await g.json()
+      r.gupy = {
+        total: j?.pagination?.total ?? (j?.data || []).length,
+        jobs: (j?.data || []).map((x) => ({ name: x.name, company: x.careerPageName, city: x.city, state: x.state, workplace: x.workplaceType, date: x.publishedDate, url: x.jobUrl, type: x.type })),
+      }
+    } catch (e) { r.gupy = { error: String(e?.message || e) } }
+    try {
+      const h = await fetch(`https://www.catho.com.br/vagas/?q=${q}`, { credentials: 'omit' })
+      r.catho = { html: await h.text(), url: `https://www.catho.com.br/vagas/?q=${q}` }
+    } catch (e) { r.catho = { error: String(e?.message || e) } }
+    out.push(r)
+    await sleep(700)
+  }
+  return out
+}
+
 async function checkAll(ids) {
   await set({ checking: true })
   try {
@@ -183,6 +207,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { started: true }
       }
       case 'skillsjob:get': return get('skillsJob', null)
+      case 'market:fetch': return marketFetch(msg.terms)
       case 'profile:set': await set({ profile: msg.profile, profileAt: new Date().toISOString() }); return true
       case 'profile:get': return get('profile', null)
       case 'job:save': {

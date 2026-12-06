@@ -15,7 +15,7 @@ export default function useExtension() {
     const reqId = `r${++seq.current}`
     pending.current.set(reqId, resolve)
     window.postMessage({ source: 'er-app', type, payload, reqId }, window.location.origin)
-    setTimeout(() => { if (pending.current.delete(reqId)) resolve(null) }, 60000)
+    setTimeout(() => { if (pending.current.delete(reqId)) resolve(null) }, 120000)
   }), [])
 
   const refresh = useCallback(async () => {
@@ -52,6 +52,7 @@ export default function useExtension() {
     skillsJob,
     readSkills: () => request('skills:read'),
     applySkills: (plan) => request('skills:apply', { plan }),
+    marketFetch: (terms) => request('market:fetch', { terms }),
     checkAll: () => request('check:all'),
     pushProfile: (profile) => request('profile:set', { profile }),
     removeJob: async (url) => { const j = await request('jobs:remove', { url }); if (Array.isArray(j)) setJobs(j) },
