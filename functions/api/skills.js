@@ -123,7 +123,16 @@ export async function onRequestPost({ request, env }) {
   const evidence = norm(`${input.resume} ${confirmed.join(' ')}`)
   const item = (x) => ({ nome: clip(x?.nome ?? x?.name, 80).trim(), motivo: clip(x?.motivo ?? x?.reason, 160), cargos: Array.isArray(x?.cargos) ? x.cargos.map((c) => clip(c, 120)).slice(0, 6) : [] })
   const d = result.data || {}
-  const remover = (d.remover || []).map(item).filter((x) => onLinkedin.has(norm(x.nome))).map((x) => ({ ...x, nome: onLinkedin.get(norm(x.nome)) }))
+  let remover = (d.remover || []).map(item).filter((x) => onLinkedin.has(norm(x.nome))).map((x) => ({ ...x, nome: onLinkedin.get(norm(x.nome)) }))
+  // Duplicadas: se a IA mandou remover TODAS as variações (ex.: "CRM" e "Gestão de ... (CRM)"), mantém uma.
+  const core = (n) => { const p = norm(n).match(/\(([^)]+)\)/); return p ? p[1].trim() : norm(n) }
+  const groups = new Map()
+  for (const sk of linkedinSkills) { const c = core(sk); groups.set(c, [...(groups.get(c) || []), sk]) }
+  for (const [, members] of groups) {
+    if (members.length < 2) continue
+    const allRemoved = members.every((m) => remover.some((x) => norm(x.nome) === norm(m)))
+    if (allRemoved) { const keep = members[0]; const i = remover.findIndex((x) => norm(x.nome) === norm(keep)); if (i >= 0) remover.splice(i, 1) }
+  }
   const removed = new Set(remover.map((x) => norm(x.nome)))
   const manter = linkedinSkills.filter((s) => !removed.has(norm(s))).map((nome) => {
     const m = (d.manter || []).map(item).find((x) => norm(x.nome) === norm(nome))
