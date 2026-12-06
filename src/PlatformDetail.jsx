@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { linkedinAdvice, focusRole } from './linkedinAdvice'
 import SkillsPanel from './SkillsPanel'
+import CathoPanel from './CathoPanel'
 
 const LEVEL = {
   atencao: { label: 'Atenção', cls: 'border-red-200 bg-red-50', dot: 'bg-red-500' },
@@ -11,7 +12,7 @@ const LEVEL = {
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
 
 // Painel lateral do card: o que melhorar no perfil daquela plataforma, focado na vaga de foco.
-export default function PlatformDetail({ platform, status, ext, prefs, skills, setSkills, resume, onClose, goTo }) {
+export default function PlatformDetail({ platform, status, ext, prefs, setPrefs, skills, setSkills, resume, onClose, goTo }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const focus = focusRole(prefs)
@@ -52,7 +53,9 @@ export default function PlatformDetail({ platform, status, ext, prefs, skills, s
         </header>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-          {platform.id !== 'linkedin' ? (
+          {platform.id === 'catho' && ext.installed ? (
+            <CathoPanel ext={ext} prefs={prefs} setPrefs={setPrefs} skills={skills} resume={resume} />
+          ) : platform.id !== 'linkedin' ? (
             <>
               <p className="text-slate-600">A análise automática do perfil começa pelo LinkedIn. Para o {platform.name}, siga o checklist:</p>
               <ul className="list-disc space-y-1 pl-5 text-slate-700">{platform.steps.map((s) => <li key={s}>{s}</li>)}</ul>

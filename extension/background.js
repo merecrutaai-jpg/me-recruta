@@ -79,7 +79,7 @@ async function sendToTab(tabId, msg, tries = 6) {
     try { const r = await chrome.tabs.sendMessage(tabId, msg); if (r) return r } catch { /* script ainda carregando */ }
     await sleep(1500)
   }
-  return { ok: false, error: 'a página do LinkedIn não respondeu' }
+  return { ok: false, error: 'a página não respondeu' }
 }
 
 async function skillsBase() {
@@ -132,6 +132,60 @@ async function applySkills(plan) {
     await set({ skillsJob: { ...job } })
   }
   await readSkills() // atualiza a lista depois das mudanças
+  return job
+}
+
+// ---- Catho: ler e ajustar o currículo pelos formulários do próprio site ----
+const CATHO_CV = 'https://www.catho.com.br/curriculo/'
+const cathoUrlOk = (u) => /^https:\/\/www\.catho\.com\.br\/curriculo\/\d+(\/[a-z-]+(\/\d+){0,2})?\/?$/.test(u || '')
+
+async function cathoOpen() {
+  const tab = await chrome.tabs.create({ url: CATHO_CV, active: false })
+  await waitTabComplete(tab.id); await sleep(3000)
+  return tab
+}
+
+async function cathoRead(tabArg) {
+  const tab = tabArg || await cathoOpen()
+  try {
+    let r = await sendToTab(tab.id, { type: 'catho:read' })
+    if (r && !r.id) { // /curriculo/ pode ser uma lista: abre o primeiro currículo
+      const t = await chrome.tabs.get(tab.id)
+      if (!/\/curriculo\/\d+/.test(t.url)) return { ok: false, error: 'faça login na Catho', url: t.url }
+    }
+    if (r?.id) {
+      const snapshots = await get('snapshots', {})
+      snapshots.catho = { ...(snapshots.catho || {}), resume: r, resumeReadAt: new Date().toISOString() }
+      await set({ snapshots })
+    }
+    return r
+  } finally { if (!tabArg) try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+}
+
+// steps: [{label, url, msg:{type, data}}] — montados no app a partir do currículo base.
+async function cathoApply(steps) {
+  const job = { running: true, total: steps.length, done: 0, current: '', results: [], startedAt: new Date().toISOString() }
+  await set({ cathoJob: job })
+  const tab = await cathoOpen()
+  try {
+    for (const st of steps) {
+      job.current = st.label
+      await set({ cathoJob: { ...job } })
+      let r
+      if (!cathoUrlOk(st.url) || !/^catho:(goal|exp|delete|form)$/.test(st.msg?.type || '')) r = { ok: false, error: 'passo inválido' }
+      else { await chrome.tabs.update(tab.id, { url: st.url }); await waitTabComplete(tab.id); await sleep(2500); r = await sendToTab(tab.id, st.msg) }
+      job.done += 1
+      job.results.push({ label: st.label, ok: !!r?.ok, error: r?.error || '' })
+      await set({ cathoJob: { ...job } })
+      await sleep(2000 + Math.random() * 1500)
+    }
+    await chrome.tabs.update(tab.id, { url: CATHO_CV }); await waitTabComplete(tab.id); await sleep(2500)
+    job.after = await cathoRead(tab)
+  } finally {
+    try { await chrome.tabs.remove(tab.id) } catch { /* */ }
+    job.running = false; job.current = ''; job.finishedAt = new Date().toISOString()
+    await set({ cathoJob: { ...job } })
+  }
   return job
 }
 
@@ -208,6 +262,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       case 'skillsjob:get': return get('skillsJob', null)
       case 'market:fetch': return marketFetch(msg.terms)
+      case 'catho:read': return cathoRead()
+      case 'catho:apply': {
+        const cur = await get('cathoJob', null)
+        if (cur?.running) return { ok: false, error: 'já existe um ajuste em andamento' }
+        cathoApply(msg.steps || [])
+        return { ok: true }
+      }
+      case 'cathojob:get': return get('cathoJob', null)
       case 'profile:set': await set({ profile: msg.profile, profileAt: new Date().toISOString() }); return true
       case 'profile:get': return get('profile', null)
       case 'job:save': {

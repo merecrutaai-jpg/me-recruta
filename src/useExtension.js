@@ -8,6 +8,7 @@ export default function useExtension() {
   const [jobs, setJobs] = useState([])
   const [snapshots, setSnapshots] = useState({})
   const [skillsJob, setSkillsJob] = useState(null)
+  const [cathoJob, setCathoJob] = useState(null)
   const pending = useRef(new Map())
   const seq = useRef(0)
 
@@ -19,8 +20,9 @@ export default function useExtension() {
   }), [])
 
   const refresh = useCallback(async () => {
-    const [s, j, sn, sj] = await Promise.all([request('status:get'), request('jobs:get'), request('snapshot:get'), request('skillsjob:get')])
+    const [s, j, sn, sj, cj] = await Promise.all([request('status:get'), request('jobs:get'), request('snapshot:get'), request('skillsjob:get'), request('cathojob:get')])
     setSkillsJob(sj || null)
+    setCathoJob(cj || null)
     if (s) setStatus(s)
     if (Array.isArray(j)) setJobs(j)
     if (sn && typeof sn === 'object') setSnapshots(sn)
@@ -53,6 +55,10 @@ export default function useExtension() {
     readSkills: () => request('skills:read'),
     applySkills: (plan) => request('skills:apply', { plan }),
     marketFetch: (terms) => request('market:fetch', { terms }),
+    cathoJob,
+    cathoRead: () => request('catho:read'),
+    cathoApply: (steps) => request('catho:apply', { steps }),
+    cathoJobGet: async () => { const j = await request('cathojob:get'); setCathoJob(j || null); return j },
     checkAll: () => request('check:all'),
     pushProfile: (profile) => request('profile:set', { profile }),
     removeJob: async (url) => { const j = await request('jobs:remove', { url }); if (Array.isArray(j)) setJobs(j) },
