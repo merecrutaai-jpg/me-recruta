@@ -70,9 +70,11 @@ export function summarize(raw) {
   const gupyJobs = gupyAll.filter(rel)
   const cathoParsed = parseCatho(raw.catho?.html)
   const catho = { ...cathoParsed, jobs: cathoParsed.jobs.filter(rel) }
-  // A Catho só mostra 20 vagas por página: o total relevante é estimado pela proporção da 1ª página.
-  const cathoShare = cathoParsed.jobs.length ? catho.jobs.length / cathoParsed.jobs.length : 1
-  const cathoTotal = cathoParsed.total == null ? null : Math.round(cathoParsed.total * cathoShare)
+  // A Catho ordena por relevância e mostra ~20 por página. Se a 1ª página já traz vagas de outra área,
+  // as do cargo acabaram ali (conta exata). Se todas são do cargo, vale o total da busca (pode haver mais).
+  const allRelevant = catho.jobs.length === cathoParsed.jobs.length
+  const cathoTotal = cathoParsed.total == null ? null : allRelevant ? cathoParsed.total : catho.jobs.length
+  const cathoShare = allRelevant ? 1 : 0
   const gupyTotal = raw.gupy?.error ? null : gupyJobs.length
   const salaries = catho.jobs.map((j) => j.salary).filter(Boolean)
   const wp = { remote: 0, hybrid: 0, 'on-site': 0 }

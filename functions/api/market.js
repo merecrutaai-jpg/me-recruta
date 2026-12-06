@@ -20,6 +20,10 @@ export function cleanRoles(cargos) {
   for (const c of out) {
     let termos = c.termos.map((t) => (key(t).split(' ').every((w) => GENERIC.has(w)) ? c.cargo : t))
       .filter((t) => !(roleKeys.has(key(t)) && key(t) !== key(c.cargo))) // termo de um cargo não pode ser outro cargo da lista
+      .filter((t) => { // e precisa ter ao menos uma palavra específica em comum com o cargo
+        const cw = key(c.cargo).split(' ').filter((w) => !GENERIC.has(w))
+        return key(t) === key(c.cargo) || key(t).split(' ').some((w) => !GENERIC.has(w) && cw.some((x) => x.startsWith(w) || w.startsWith(x)))
+      })
     if (!termos.length) termos = [c.cargo]
     c.termos = termos.filter((t) => { const k = key(t); if (used.has(k)) return false; used.add(k); return true })
     if (!c.termos.length) c.termos = [c.cargo]
