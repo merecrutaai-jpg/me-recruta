@@ -6,10 +6,11 @@ const SUPABASE_KEY = 'sb_publishable_l7RCv5JapW1o-E-6eeWw3w_3n8PIGtn'
 
 // Modelos tentados em ordem (catálogo muda; se um sair, cai para o próximo).
 // Mais rápidos primeiro (modelos que "pensam" demoram demais para uma tela interativa).
+// Medido em 06/12/2026 no plano gratuito: Llama 4 Scout responde em <1s; Gemma 4 e Qwen 3.8
+// gastam a resposta "pensando" (texto vazio); DeepSeek v4.1 não está no plano gratuito.
 const MODELS = [
-  '@cf/google/gemma-4-26b-a4b-it',
   '@cf/meta/llama-4-scout-17b-16e-instruct',
-  '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
+  '@cf/google/gemma-4-26b-a4b-it',
   '@cf/qwen/qwen3.8-27b',
 ]
 const PER_MODEL_MS = 40000
@@ -73,7 +74,9 @@ async function runModel(ai, prompt) {
         max_tokens: 2500,
         temperature: 0.2,
       }), Math.min(PER_MODEL_MS, left))
-      const text = typeof out === 'string' ? out : out?.response ?? out?.choices?.[0]?.message?.content ?? ''
+      const msg = out?.choices?.[0]?.message
+      const text = typeof out === 'string' ? out : (out?.response || msg?.content || msg?.reasoning_content || '')
+      if (!text || (typeof text === 'string' && !text.includes('{'))) throw new Error('resposta vazia')
       const data = typeof text === 'object' ? text : extractJson(text)
       return { model, data, tried }
     } catch (e) { lastErr = e; tried.push(`${model.split('/').pop()}: ${String(e?.message || e).slice(0, 80)}`) }
