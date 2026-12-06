@@ -65,14 +65,14 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
   const suggest = async () => {
     setErr(''); setBusy('Lendo seu currículo e sugerindo cargos…')
     try {
-      const out = await callMarket({ mode: 'roles', resume, focus, skills: skills.confirmed })
+      const out = await callMarket({ mode: 'roles', resume, focus, skills: skills.confirmed, interests: prefs.interests || '' })
       const roles = out.cargos.map((c) => ({ ...c, termos: c.termos.length ? c.termos : [c.cargo] }))
       if (focus) {
         const i = roles.findIndex((r) => sameTitle(r.cargo, focus))
         if (i >= 0) roles.unshift({ ...roles.splice(i, 1)[0], cargo: focus }) // mantém o nome que você usa
-        else roles.unshift({ cargo: focus, termos: [focus], motivo: 'Sua vaga de foco atual', senioridade: '' })
+        else roles.unshift({ cargo: focus, termos: [focus], motivo: 'Sua vaga de foco atual', senioridade: '', tipo: 'enquadrado' })
       }
-      setState({ roles: roles.slice(0, 7), data: {}, fit: {}, at: null })
+      setState({ roles: roles.slice(0, 9), data: {}, fit: {}, at: null })
     } catch (e) { setErr(e.message) }
     setBusy('')
   }
@@ -82,11 +82,12 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
     const roles = state.roles
     if (!roles.length) return
     setBusy(`Buscando vagas abertas na Gupy e na Catho (${roles.length} cargos)…`)
-    const terms = [...new Set(roles.flatMap((r) => r.termos.slice(0, 2)))]
+    // A extensão busca até 12 termos: 1º termo de cada cargo, depois os 2º termos enquanto couber.
+    const terms = [...new Set([...roles.map((r) => r.termos[0]), ...roles.map((r) => r.termos[1])].filter(Boolean))].slice(0, 12)
     const raw = await ext.marketFetch(terms)
     if (!Array.isArray(raw)) { setErr('A extensão não respondeu. Recarregue a página e tente de novo.'); setBusy(''); return }
     const rawByTerm = Object.fromEntries(raw.map((r) => [r.term, r]))
-    const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).map((t) => rawByTerm[t] && summarize(rawByTerm[t], r.cargo)))]))
+    const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).filter((t) => terms.includes(t)).map((t) => rawByTerm[t] && summarize(rawByTerm[t], r.cargo)))]))
     setState((s) => ({ ...s, data, at: new Date().toISOString() }))
     setBusy('Calculando sua aderência a cada cargo…')
     try {
@@ -120,7 +121,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
   const addRole = () => {
     const c = newRole.trim()
     if (!c || state.roles.some((r) => r.cargo.toLowerCase() === c.toLowerCase())) return
-    setState((s) => ({ ...s, roles: [...s.roles, { cargo: c, termos: [c], motivo: 'Adicionado por você', senioridade: '' }] }))
+    setState((s) => ({ ...s, roles: [...s.roles, { cargo: c, termos: [c], motivo: 'Adicionado por você', senioridade: '', tipo: 'ampliar' }] }))
     setNewRole('')
   }
 
@@ -159,11 +160,18 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
           </div>
         </div>
 
+        <label className="mt-4 block text-sm">
+          <span className="mb-1 block font-medium text-slate-600">Interesses para ampliar (opcional)</span>
+          <input value={prefs.interests || ''} onChange={(e) => setPrefs((p) => ({ ...p, interests: e.target.value }))}
+            placeholder="Ex.: IA generativa, Forward Deployed Engineer, produto técnico"
+            className="w-full max-w-xl rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-slate-900" />
+          <span className="mt-1 block text-xs text-slate-400">Além dos cargos em que você já se enquadra, a IA sugere cargos próximos que o currículo sustenta em parte, com as evidências.</span>
+        </label>
         {state.roles.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {state.roles.map((r) => (
-              <span key={r.cargo} title={r.motivo} className="flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-1 pl-3 pr-1 text-sm">
-                {r.cargo}
+              <span key={r.cargo} title={r.motivo} className={`flex items-center gap-1 rounded-full border py-1 pl-3 pr-1 text-sm ${r.tipo === 'ampliar' ? 'border-violet-200 bg-violet-50' : 'border-slate-200 bg-slate-50'}`}>
+                {r.cargo}{r.tipo === 'ampliar' && <span className="text-xs font-medium text-violet-700"> · ampliar</span>}
                 <button onClick={() => removeRole(r.cargo)} aria-label={`Tirar ${r.cargo}`} className="grid h-6 w-6 place-items-center rounded-full text-slate-400 hover:bg-slate-200">×</button>
               </span>
             ))}
@@ -201,7 +209,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                       <td className="px-4 py-3"><input type="checkbox" aria-label={`Selecionar ${r.cargo}`} className="h-4 w-4 accent-slate-900" checked={sel.has(r.cargo)} onChange={() => toggle(r.cargo)} /></td>
                       <td className="px-4 py-3">
                         <button onClick={() => setOpen(open === r.cargo ? null : r.cargo)} className="text-left font-semibold text-slate-800 hover:underline">{r.cargo}</button>
-                        {r.senioridade && <div className="text-xs text-slate-400">{r.senioridade}</div>}
+                        <div className="text-xs text-slate-400">{r.tipo === 'ampliar' && <span className="mr-1 rounded bg-violet-100 px-1.5 py-0.5 font-medium text-violet-700">Ampliar</span>}{r.senioridade}</div>
                       </td>
                       <td className="px-4 py-3 tabular-nums">
                         {r.d ? <>{r.d.openings.toLocaleString('pt-BR')}{r.d.gupyMore ? '+' : ''}<div className="text-xs text-slate-400">Gupy {r.d.gupyTotal ?? '—'}{r.d.gupyMore ? '+' : ''} · Catho {r.d.cathoTotal ?? '—'}</div></> : '—'}
@@ -225,6 +233,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                             <div>
                               <h4 className="mb-1 font-semibold">Por que</h4>
                               <p className="text-slate-600">{r.f?.motivo || r.motivo || '—'}</p>
+                              {r.evidencias?.length > 0 && <p className="mt-2"><strong className="text-violet-700">No seu currículo:</strong> {r.evidencias.join(', ')}</p>}
                               {r.f?.fortes?.length > 0 && <p className="mt-2"><strong className="text-emerald-700">Pontos fortes:</strong> {r.f.fortes.join(', ')}</p>}
                               {r.f?.lacunas?.length > 0 && <p className="mt-1"><strong className="text-amber-700">Costumam pedir e não está no currículo:</strong> {r.f.lacunas.join(', ')}</p>}
                             </div>
@@ -257,7 +266,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-xs text-slate-500">
               Dados de {fmt(state.at)}: vagas abertas na Gupy e na Catho cujo título contém o cargo (vagas de outras áreas que só citam as palavras são descartadas). Salário só das vagas da Catho que divulgam valor.
-              Aderência estimada pela IA a partir do seu currículo. Chances = 70% aderência + 30% volume de vagas — é uma estimativa para priorizar, não garantia.
+              Aderência estimada pela IA a partir do seu currículo. Chances = 70% aderência + 30% volume de vagas — é uma estimativa para priorizar, não garantia. “Ampliar” = cargo próximo que o currículo sustenta em parte.
             </p>
             <button disabled={!sel.size} onClick={apply} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
               Aplicar {sel.size ? `${sel.size} cargo(s)` : ''} nas Configurações

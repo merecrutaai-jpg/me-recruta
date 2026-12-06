@@ -52,6 +52,25 @@ CURRÍCULO:
 Responda só JSON: {"cargos":[{"cargo":"","termos":[""],"senioridade":"","motivo":""}]}`
 }
 
+function stretchPrompt({ resume, interests, skills, exclude }) {
+  return `Você é especialista em carreira e recrutamento no Brasil. Além dos cargos em que a pessoa já se enquadra (${exclude.join(', ') || 'nenhum'}), indique de 2 a 4 cargos PARA AMPLIAR: cargos próximos ou em crescimento que o currículo sustenta parcialmente${interests ? `, priorizando estes interesses da pessoa: ${interests}` : ', como funções focadas em IA, Forward Deployed Engineer, arquitetura de soluções ou produto técnico'}.
+Para cada um: 1 a 2 termos de busca como aparecem nos títulos de vagas brasileiras (masculino/neutro; pode ser em inglês se o mercado usa assim, ex.: "AI Engineer", "Forward Deployed Engineer");
+"evidencias": 2 a 4 itens copiados do currículo que aproximam a pessoa do cargo (tecnologias, experiências);
+"motivo" em até 20 palavras. Não invente experiência. Não repita os cargos já enquadrados.
+
+HABILIDADES CONFIRMADAS: ${skills.join(', ') || '(nenhuma)'}
+CURRÍCULO:
+"""${clip(resume, 9000)}"""
+
+Responda só JSON: {"cargos":[{"cargo":"","termos":[""],"senioridade":"","motivo":"","evidencias":[""]}]}`
+}
+
+// Evidência só vale se tiver alguma palavra específica que aparece no currículo.
+function realEvidence(resume, list) {
+  const text = norm(resume)
+  return list.filter((e) => norm(e).replace(/[^a-z0-9#+. ]/g, ' ').split(/\s+/).some((w) => w.length >= 3 && !VAGUE.has(w) && text.includes(w.length > 4 ? w.replace(/s$/, '') : w)))
+}
+
 function fitPrompt({ resume, skills, roles }) {
   const lista = roles.map((r, i) => `${i + 1}. ${r.cargo} — exemplos de vagas abertas hoje: ${r.titulos.slice(0, 10).join('; ') || '(sem exemplos)'}`).join('\n')
   return `Você é especialista em recrutamento no Brasil. Para cada cargo abaixo, estime a ADERÊNCIA (0 a 100) desta pessoa, comparando o currículo com o que esse tipo de vaga costuma exigir e com os títulos reais das vagas abertas.
@@ -79,14 +98,24 @@ export async function onRequestPost({ request, env }) {
 
   try {
     if (body.mode === 'roles') {
-      const { model, data } = await runJson(env.AI, rolesPrompt({ resume, focus: clip(body.focus, 120), skills }), { maxTokens: 1500 })
-      const cargos = (data?.cargos || []).map((c) => ({
-        cargo: clip(c?.cargo, 80).trim(),
+      const mapRole = (c, tipo) => ({
+        cargo: clip(c?.cargo, 80).trim(), tipo,
         termos: (Array.isArray(c?.termos) ? c.termos : []).map((t) => clip(t, 60).trim()).filter(Boolean).slice(0, 2),
         senioridade: clip(c?.senioridade, 40),
         motivo: clip(c?.motivo, 200),
-      })).filter((c) => c.cargo)
-      return json({ model, cargos: cleanRoles(cargos).slice(0, 6) })
+        evidencias: realEvidence(resume, (Array.isArray(c?.evidencias) ? c.evidencias : []).map((e) => clip(e, 80))).slice(0, 4),
+      })
+      const focus = clip(body.focus, 120)
+      const [main, extra] = await Promise.allSettled([
+        runJson(env.AI, rolesPrompt({ resume, focus, skills }), { maxTokens: 1500 }),
+        body.stretch === false ? Promise.resolve(null) : runJson(env.AI, stretchPrompt({ resume, interests: clip(body.interests, 200), skills, exclude: focus ? [focus] : [] }), { maxTokens: 1200 }),
+      ])
+      if (main.status !== 'fulfilled') throw main.reason
+      const model = main.value.model
+      const fit = cleanRoles((main.value.data?.cargos || []).map((c) => mapRole(c, 'enquadrado')).filter((c) => c.cargo)).slice(0, 5)
+      const stretch = extra.status === 'fulfilled' && extra.value
+        ? (extra.value.data?.cargos || []).map((c) => mapRole(c, 'ampliar')).filter((c) => c.cargo && c.evidencias.length >= 2) : []
+      return json({ model, cargos: cleanRoles([...fit, ...stretch]).slice(0, 9) })
     }
     if (body.mode === 'fit') {
       const roles = (Array.isArray(body.roles) ? body.roles : []).slice(0, 8).map((r) => ({
