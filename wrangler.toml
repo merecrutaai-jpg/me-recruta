@@ -1,0 +1,9 @@
+# Configuração do projeto Cloudflare Pages "me-recruta" (lida a cada publicação).
+# O build continua sendo `npm run build` (definido no painel); aqui ficam saída e bindings.
+name = "me-recruta"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-12-01"
+
+# IA gratuita (Workers AI) usada por functions/api/skills.js como env.AI
+[ai]
+binding = "AI"
