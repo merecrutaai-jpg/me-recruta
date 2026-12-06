@@ -8,6 +8,13 @@ import { json, clip, norm, requireUser, runJson } from '../../lib/ai.js'
 const key = (s) => norm(s).replace(/[^a-z0-9#+ ]/g, ' ').split(/\s+/).filter((w) => w && !['de', 'da', 'do', 'em', 'e', 'a', 'o'].includes(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o)$/, '') : w)).join(' ')
 // Termos só com palavras genéricas pegam outras profissões ("Analista de Desenvolvimento").
 const GENERIC = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'assistente', 'coordenador', 'gerente', 'tecnic', 'auxiliar', 'supervisor', 'lider', 'sistem', 'projet', 'senior', 'pleno', 'junior'])
+// Lacuna que aparece no currículo não é lacuna (ex.: IA diz "Angular" e o currículo tem "AngularJS").
+const VAGUE = new Set(['experiencia', 'conhecimento', 'conhecimentos', 'especificas', 'especifica', 'especificos', 'ferramentas', 'avancado', 'avancada', 'avancados', 'solida', 'dominio', 'pratica', 'vivencia', 'com', 'para', 'sobre', 'boas', 'praticas', 'nivel', 'grande', 'porte'])
+export function realGaps(resume, gaps) {
+  const text = norm(resume)
+  return gaps.filter((g) => !norm(g).replace(/[^a-z0-9#+. ]/g, ' ').split(/\s+/).some((w) => w.length >= 4 && !VAGUE.has(w) && text.includes(w.length > 4 ? w.replace(/s$/, '') : w)))
+}
+
 export function cleanRoles(cargos) {
   const seen = new Set(), used = new Set(), out = []
   for (const c of cargos) {
@@ -105,7 +112,7 @@ export async function onRequestPost({ request, env }) {
           aderencia: c.aderencia == null || isNaN(Number(c.aderencia)) ? null : Math.max(0, Math.min(100, Math.round(Number(c.aderencia)))),
           motivo: clip(c.motivo, 220),
           fortes: (c.fortes || []).map((x) => clip(x, 90)).slice(0, 4),
-          lacunas: (c.lacunas || []).map((x) => clip(x, 90)).slice(0, 4),
+          lacunas: realGaps(resume, (c.lacunas || []).map((x) => clip(x, 90))).slice(0, 4),
         }
       })
       return json({ model, cargos })
