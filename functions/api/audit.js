@@ -109,9 +109,9 @@ export async function onRequestPost({ request, env }) {
   if (!resume.trim()) return json({ error: 'curriculo_vazio' }, 400)
   const fixed = fixedChecks({ platform, profile, structure: body.structure, prefs: { ...prefs, _resume: resume } })
   let ai = [], resumo = '', model = '', aiError = ''
-  if (env.AI) {
+  if (env.AI || env.GEMINI_API_KEY) {
     try {
-      const r = await runJson(env.AI, prompt({ platform, profile, resume, linkedin: platform === 'linkedin' ? '' : linkedin, prefs: { ...prefs, _already: fixed.map((f) => `${f.campo}: ${f.sugerido || f.atual}`).join('; ') } }), { maxTokens: 2200 })
+      const r = await runJson(env, prompt({ platform, profile, resume, linkedin: platform === 'linkedin' ? '' : linkedin, prefs: { ...prefs, _already: fixed.map((f) => `${f.campo}: ${f.sugerido || f.atual}`).join('; ') } }), { maxTokens: 2200 })
       model = r.model; resumo = clip(r.data?.resumo, 300)
       ai = validateAi(r.data, { profile, resume, linkedin, prefs, fixed })
     } catch (e) { aiError = String(e?.message || e).slice(0, 200) }

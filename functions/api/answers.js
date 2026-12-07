@@ -199,9 +199,9 @@ export async function autoAnswers(env, { resume, prefs, questions, job }) {
   const facts = factsText(prefs)
   const out = {}, forAi = []
   for (const q of questions) { const r = ruleAnswer(q, { resume, prefs, job }); if (r) out[q.id] = { id: q.id, label: q.label, ...r }; else forAi.push(q) }
-  if (forAi.length && env.AI) {
+  if (forAi.length && (env.AI || env.GEMINI_API_KEY)) {
     try {
-      const { data } = await runJson(env.AI, autoPrompt({ resume, facts, questions: forAi, job }), { maxTokens: 1800 })
+      const { data } = await runJson(env, autoPrompt({ resume, facts, questions: forAi, job }), { maxTokens: 1800 })
       for (const a of validateAuto(forAi, data, resume, facts)) out[a.id] = a
     } catch (e) { for (const q of forAi) out[q.id] = { id: q.id, label: q.label, resposta: '', origem: 'ia', motivo: `a IA não respondeu (${String(e?.message || e).slice(0, 80)})` } }
   }
@@ -218,11 +218,11 @@ export async function onRequestPost({ request, env }) {
   })).filter((q) => q.label)
   if (!resume.trim()) return json({ error: 'curriculo_vazio' }, 400)
   if (!questions.length) return json({ error: 'sem_perguntas' }, 400)
-  if (!env.AI && !body.auto) return json({ error: 'ia_nao_configurada' }, 503)
+  if (!env.AI && !env.GEMINI_API_KEY && !body.auto) return json({ error: 'ia_nao_configurada' }, 503)
   if (body.auto) return json({ auto: true, respostas: await autoAnswers(env, { resume, prefs: body.prefs || {}, questions, job: clip(body.job, 4000) }) })
   const facts = factsText(body.prefs)
   try {
-    const { model, data } = await runJson(env.AI, prompt({ resume, facts, questions, job: String(body.job || '') }), { maxTokens: 1500 })
+    const { model, data } = await runJson(env, prompt({ resume, facts, questions, job: String(body.job || '') }), { maxTokens: 1500 })
     return json({ model, respostas: validate(questions, data, resume, facts) })
   } catch (e) {
     return json({ error: 'ia_falhou', message: String(e?.message || e).slice(0, 200) }, 502)
