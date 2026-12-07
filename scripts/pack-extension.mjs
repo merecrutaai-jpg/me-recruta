@@ -14,7 +14,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) =>
 }, []))
 
 const SRC = 'extension'
-const SKIP = new Set(['README.md'])
+const SKIP = new Set(['README.md', 'STORE.md']) // docs fora do pacote da loja
 const manifest = JSON.parse(readFileSync(join(SRC, 'manifest.json'), 'utf8'))
 
 if (args.version) {

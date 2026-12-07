@@ -1,5 +1,5 @@
 // Service worker: guarda status/perfil/vagas e faz a verificação de login sob demanda.
-importScripts('sites.js')
+importScripts('sites.js', 'server-queue.js')
 
 const get = (k, d) => chrome.storage.local.get(k).then((r) => r[k] ?? d)
 const set = (o) => chrome.storage.local.set(o)
@@ -288,6 +288,36 @@ async function askApp(kind, payload) {
 }
 async function closeAppTab() { if (appTabCreated) { try { await chrome.tabs.remove(appTabCreated) } catch { /* */ } appTabCreated = null } }
 
+// ---- Fila do servidor (Fase 3): a extensão consome a mesma fila do app ----
+// O token do Supabase NUNCA vem para a extensão: quem chama a API é o app
+// (aba logada), pelo canal app:ask — aqui só pedimos e recebemos o resultado.
+// Sem servidor (tabelas não aplicadas, app fechado sem login, sem rede),
+// cada função devolve null e o fluxo cai no comportamento local de antes.
+async function askServer(kind, payload) {
+  try {
+    const r = await askApp(kind, payload)
+    return r?.ok ? r : null
+  } catch { return null }
+}
+async function fetchServerQueue(status) {
+  const r = await askServer('serverQueue', { status: status || undefined })
+  if (!r || !Array.isArray(r.items)) return null
+  return r.items.map((row) => ServerQueue.mapServerItem(row)).filter(Boolean)
+}
+async function fetchServerSentCount() {
+  const items = await fetchServerQueue('enviada')
+  return items === null ? null : items.length
+}
+async function fetchServerUsage() {
+  const r = await askServer('serverUsage', {})
+  return r && typeof r.used === 'object' ? { used: r.used, limits: r.limits || {} } : null
+}
+async function confirmOnServer(item, c) {
+  if (!item?.queueId) return false
+  const r = await askServer('serverConfirm', { jobId: item.queueId, outcome: c.outcome, note: c.note, extra: { mode: 'extension', failure_code: c.failure_code, failure_message: c.failure_message } })
+  return !!r?.ok
+}
+
 async function runItem(it, profile, accepted) {
   let r, head = ''
   const excluded = await excludedCompany(`${it.company || ''}`)
@@ -362,7 +392,14 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual', resume = 
         }
       }
       job.done += 1
-      job.results.push({ id: it.id, platform: it.platform, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, autoAnswers: autoAnswers.map((a) => ({ label: a.label, resposta: a.resposta, motivo: a.motivo })), error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
+      // Fase 3: confirma no servidor (mesma fila do app) — sem registro
+      // duplicado: o servidor só muda o status do item que já existe.
+      // Sem queueId (vaga só local, ex.: Mercado) ou sem servidor, o
+      // registro continua só no navegador, como antes.
+      if (it.queueId) {
+        try { r.serverConfirmed = await confirmOnServer(it, ServerQueue.confirmFor(r)) } catch { r.serverConfirmed = false }
+      }
+      job.results.push({ id: it.id, platform: it.platform, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, confirmedMode: 'extension', serverConfirmed: !!r?.serverConfirmed, autoAnswers: autoAnswers.map((a) => ({ label: a.label, resposta: a.resposta, motivo: a.motivo })), error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
       job.pending = items.slice(k + 1)
       if (r?.ok && !r.already) { okCount++; job.okCount = okCount; await bumpLog(it.platform) }
       await set({ applyJob: { ...job } })
@@ -660,22 +697,34 @@ async function runDaily(force = false) {
   const roles = String(profile?.prefs?.roles || '').split(',').map((r) => r.trim()).filter(Boolean).slice(0, 4)
   if (!roles.length) return { skipped: 'sem vagas de foco nas Configurações' }
   const status = await checkConnections()
-  const needConfirm = profile?.confirmFirst !== false && (profile?.sentCount || 0) < 3
-  const report = {}
+  // Fase 3: a fila do servidor é a fonte — uso do dia e candidaturas já
+  // enviadas vêm dela; sem servidor (tabelas não aplicadas, app fechado
+  // sem login), cai no log local, como antes.
+  const serverQueue = await fetchServerQueue()
+  const serverUsage = await fetchServerUsage()
+  const serverRemaining = ServerQueue.remainingByPlatform(serverUsage, cfg)
+  const sentCount = (await fetchServerSentCount()) ?? (profile?.sentCount || 0)
+  const needConfirm = ServerQueue.needsFirstConfirm({ confirmFirst: profile?.confirmFirst, sentCount })
+  const report = { server: serverQueue !== null ? 'fila do servidor' : 'fila local (servidor indisponível)' }
   const queued = []
+  const serverSeen = new Set((serverQueue || []).map((i) => ServerQueue.normKey(i.url)))
   for (const [pid, find] of Object.entries(FINDERS)) {
     const pc = cfg.platforms[pid]
     if (!pc?.on) { report[pid] = 'pausado'; continue }
     if (status?.[pid]?.logged === false) { await notifyConnection({ id: pid, kind: 'saiu' }); report[pid] = 'desconectado'; continue }
-    const remaining = Number(pc.limit || 0) - (((await get('applyLog', {}))[t] || {})[pid] || 0)
+    const remaining = serverRemaining?.[pid] ?? (Number(pc.limit || 0) - (((await get('applyLog', {}))[t] || {})[pid] || 0))
     if (remaining <= 0) { report[pid] = 'limite do dia atingido'; continue }
+    // Itens da fila do servidor primeiro; a busca só completa o que falta,
+    // sem repetir o que já está na fila do servidor.
+    const fromServer = ServerQueue.pickRunList(serverQueue || [], { remainingByPlatform: { [pid]: remaining }, limit: remaining }).filter((i) => i.platform === pid)
     let found = []
-    try { found = await find(roles, profile?.workModes, remaining * 3) } catch (e) { report[pid] = `busca falhou: ${e?.message || e}`; continue }
-    if (needConfirm) { queued.push(...found.slice(0, remaining)); report[pid] = `${found.length} na fila (aguardando confirmação)`; continue }
-    const job = await applyJobs(found, { maxOk: remaining, source: 'agendado' })
+    try { found = (await find(roles, profile?.workModes, remaining * 3)).filter((i) => !serverSeen.has(ServerQueue.normKey(i.url))) } catch (e) { report[pid] = `busca falhou: ${e?.message || e}`; continue }
+    if (needConfirm) { queued.push(...fromServer, ...found.slice(0, Math.max(0, remaining - fromServer.length))); report[pid] = `${fromServer.length + found.length} na fila (aguardando confirmação)`; continue }
+    const list = [...fromServer, ...found.slice(0, Math.max(0, remaining - fromServer.length))]
+    const job = await applyJobs(list, { maxOk: remaining, source: 'agendado' })
     report[pid] = `${job.results.filter((r) => r.ok && !r.already).length} enviada(s)`
   }
-  await set({ autoFound: { at: new Date().toISOString(), items: queued }, dailyState: { ...(await get('dailyState', {})), lastReport: report } })
+  await set({ autoFound: { at: new Date().toISOString(), items: queued }, dailyState: { ...(await get('dailyState', {})), lastReport: report, server: serverQueue !== null } })
   return report
 }
 const setupAlarms = () => { chrome.alarms.create('daily-apply', { periodInMinutes: 30 }); chrome.alarms.create('conn-check', { periodInMinutes: 60 }); checkConnections().catch(() => {}) }
@@ -854,7 +903,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'apply:pause': await set({ applyCtl: 'pause' }); return { ok: true }
       case 'apply:resume': await set({ applyCtl: 'run' }); resumeQueue().catch(() => {}); return { ok: true }
       case 'apply:stop': await set({ applyCtl: 'stop' }); return { ok: true }
-      case 'daily:status': return { log: await get('applyLog', {}), state: await get('dailyState', {}), found: await get('autoFound', null) }
+      case 'daily:status': { const st = await get('dailyState', {}); return { log: await get('applyLog', {}), state: st, found: await get('autoFound', null), server: st.server ?? null } }
       case 'daily:run': runDaily(true); return { ok: true }
       case 'conn:check': return checkConnections()
       case 'autofound:clear': await set({ autoFound: { at: new Date().toISOString(), items: [] } }); return true

@@ -23,10 +23,12 @@ export const QUEUE_KEY = 'er.applyQueue'
 const PAGE_SIZE = 10
 const AUTO = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/(viewjob|rc\/clk)\?/ }
 
-export function queueItem({ url, title, company, modes, platform }) {
+export function queueItem({ url, title, company, modes, platform, queueId }) {
   const u = normalizeUrl(url)
   const plat = platform || (/catho\.com\.br/.test(u) ? 'catho' : /gupy\.io/.test(u) ? 'gupy' : /linkedin\.com/.test(u) ? 'linkedin' : /indeed\.com/.test(u) ? 'indeed' : /solides/.test(u) ? 'solides' : 'outra')
-  return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString() }
+  // queueId (Fase 3): o id da vaga no servidor (jobs.id). Sem ele a extensão
+  // não consegue confirmar o envio pela API — o registro fica só local.
+  return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString(), ...(queueId ? { queueId } : {}) }
 }
 
 export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume, onEditBankAnswer }) {
@@ -102,7 +104,10 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const status = r.ok ? 'enviada' : r.skipped ? 'pulada' : r.needs ? 'voce' : 'nao-enviada'
       const ai = (r.autoAnswers || []).filter((a) => a.resposta).map((a) => `${a.label} → ${a.resposta}`).join(' · ')
       const note = r.ok ? `${r.evidence || ''}${ai ? ` · respostas da IA: ${ai}` : r.answered ? ' (com as suas respostas ao questionário)' : ''}${r.already ? ' (já enviada antes)' : ''}` : fail.message
-      return { ...it, status, note, failure: r.ok ? undefined : fail, questions: r.questions?.length ? r.questions : it.questions || [], unknownFormat: !!r.unknownFormat, resultAt: r.at }
+      // Fase 3: envio automático registra data e modo (automática) no item —
+      // é o que a fila mostra ("Confirmada em … (automática)") e o que a
+      // tela de uso conta; a confirmação no servidor foi feita pela extensão.
+      return { ...it, status, note, failure: r.ok ? undefined : fail, questions: r.questions?.length ? r.questions : it.questions || [], unknownFormat: !!r.unknownFormat, resultAt: r.at, ...(r.ok ? { confirmedAt: r.at, confirmedMode: 'extension' } : {}) }
     }))
     const ok = job.results.filter((r) => r.ok && !r.already)
     if (ok.length) {
@@ -123,7 +128,14 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       setDaily(d)
       const items = d?.found?.items || []
       if (items.length) {
+        // Fase 3: itens do envio diário podem vir da fila do servidor (com
+        // queueId). O upsert não duplica, e o merge abaixo liga o item local
+        // ao id do servidor — sem isso a extensão não confirmaria pela API.
         setQueue((q) => upsertQueueItems(q, items.map((i) => ({ ...queueItem(i), id: normalizeUrl(i.id || i.url), auto: true, note: 'Encontrada pelo envio diário' }))))
+        setQueue((q) => q.map((x) => {
+          const s = items.find((i) => dedupeKey(i) === dedupeKey(x))
+          return s?.queueId && !x.queueId ? { ...x, queueId: s.queueId } : x
+        }))
         ext.clearAutoFound()
       }
     })
@@ -141,7 +153,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const r = await importJob({ url: link })
       if (r.ok) {
         if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setLink(''); return }
-        const item = queueItem({ url: r.job?.url || link, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs) })
+        const item = queueItem({ url: r.job?.url || link, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
         item.match_score = r.match_score ?? null
         setQueue(upsertQueueItems(queue, [item])); setLink('')
         setImportMsg(`Vaga adicionada — aderência ${r.match_score ?? 'não calculada'}%. Toque em “Preparar fila” para gerar o kit.`)
@@ -154,7 +166,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const r = await importJob({ rawText })
       if (r.ok) {
         if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setRawText(''); return }
-        const item = queueItem({ url: r.job?.url, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs) })
+        const item = queueItem({ url: r.job?.url, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
         item.match_score = r.match_score ?? null
         setQueue(upsertQueueItems(queue, [item])); setRawText('')
         setImportMsg(`Vaga adicionada a partir do texto — aderência ${r.match_score ?? 'não calculada'}%. Toque em “Preparar fila” para gerar o kit.`)

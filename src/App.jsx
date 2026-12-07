@@ -19,6 +19,7 @@ import { facts as answerFacts, qkey } from './AnswerPanel'
 import { exclusionList, excludedBy } from './exclusions'
 import { MODES, acceptedModes } from './workModes'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
+import { getServerQueue, confirmServer, getServerUsage } from './kitApi'
 
 const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
 
@@ -43,8 +44,14 @@ export default function App({ user, onSignOut }) {
 
   // A extensão pede respostas para questionários durante a fila: o app responde com a IA
   // (usando a sessão do usuário). Regras fixas + IA, sempre a partir do currículo e das Configurações.
+  // Fase 3: a extensão também pede a fila do servidor e confirma por ela
+  // (serverQueue/serverConfirm/serverUsage) — o token do Supabase nunca vai
+  // para a extensão; quem chama a API é o app, com a sessão da pessoa.
   useEffect(() => {
     ext.setAskHandler(async (kind, payload) => {
+      if (kind === 'serverQueue') return getServerQueue(payload?.status)
+      if (kind === 'serverConfirm') return confirmServer(payload?.jobId, payload?.outcome, payload?.note, payload?.extra)
+      if (kind === 'serverUsage') return getServerUsage()
       if (kind !== 'answers') return { error: 'pedido desconhecido' }
       const { data } = await supabase.auth.getSession()
       if (!data.session) return { error: 'login' }
