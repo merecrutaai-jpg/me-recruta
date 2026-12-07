@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { supabase, useStored } from './supabase'
+import { PLATFORMS } from './platforms'
+import { adaptationFor } from './adaptation'
 import { structure, hash } from './CathoPanel'
 import { focusRole } from './linkedinAdvice'
 import { acceptedModes } from './workModes'
@@ -52,6 +54,7 @@ async function postAudit(body) {
 
 export default function ProfileAudit({ ext, prefs, resume }) {
   const [audit, setAudit] = useStored('er.audit', {})
+  const [checks] = useStored('er.checks', {})
   const [cache, setCache] = useStored('er.resumeStructure', null)
   const [busy, setBusy] = useState({})
   const [err, setErr] = useState({})
@@ -131,6 +134,9 @@ export default function ProfileAudit({ ext, prefs, resume }) {
       {AUDIT_PLATFORMS.map((p) => {
         const a = audit[p.id]
         const items = a?.items || []
+        // Mesmo % do Painel e do Plano: nota da análise quando existe,
+        // senão o avanço do checklist (ver src/adaptation.js).
+        const adapt = adaptationFor(PLATFORMS.find((x) => x.id === p.id) || { id: p.id, steps: [] }, checks, audit)
         const open = items.filter((i) => i.status === 'pendente' || i.status === 'refazer')
         const plan = items.filter((i) => i.status === 'aprovado' || i.status === 'feito' || i.status === 'conferido')
         return (
@@ -139,6 +145,7 @@ export default function ProfileAudit({ ext, prefs, resume }) {
               <div>
                 <h2 className="font-semibold">{p.name}</h2>
                 <p className="text-xs text-slate-500">{a ? `Analisado em ${new Date(a.at).toLocaleString('pt-BR')}` : 'Ainda não analisado'}</p>
+                <p className="text-xs text-slate-500" title={adapt.detail}>Adaptação: {adapt.percent}% ({adapt.source}) — mesmo número do Painel e do Plano</p>
               </div>
               <div className="flex items-center gap-3">
                 {a && <span className={`rounded-full px-3 py-1 text-sm font-semibold ${a.score >= 80 ? 'bg-emerald-100 text-emerald-800' : a.score >= 55 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>{a.score}/100</span>}

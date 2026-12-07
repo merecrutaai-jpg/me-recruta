@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStored } from './supabase'
+import { cleanText } from './text'
 import { exclusionList, excludedBy } from './exclusions'
 import { acceptedModes, modeLabel } from './workModes'
 import AnswerPanel from './AnswerPanel'
@@ -73,7 +74,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     if (ok.length) {
       setApps((a) => {
         const add = ok.filter((r) => !a.some((x) => x.link === r.url)).map((r) => ({
-          id: crypto.randomUUID?.() ?? String(Date.now() + Math.random()), platform: r.platform || 'catho', company: r.company || '—', role: r.title, link: r.url, fit: '', status: 'Enviada', date: new Date(r.at).toLocaleDateString('pt-BR'), auto: true,
+          id: crypto.randomUUID?.() ?? String(Date.now() + Math.random()), platform: r.platform || 'catho', company: cleanText(r.company), role: cleanText(r.title), link: r.url, fit: '', status: 'Enviada', date: new Date(r.at).toLocaleDateString('pt-BR'), auto: true,
         }))
         return add.length ? [...add, ...a] : a
       })
@@ -125,15 +126,17 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
           <p className="text-sm text-slate-500">A extensão abre cada vaga em segundo plano e se candidata com o seu currículo da plataforma. Ela pula empresas da sua lista de exclusão e modalidades fora de “{modeLabel(acceptedModes(prefs))}”, recusa ofertas pagas responde questionários com a IA (só com fatos do seu currículo e das Configurações) e segue até o fim da fila; você pode pausar, continuar ou parar. Hoje funciona na Catho, no LinkedIn (Candidatura simplificada) e no Indeed (candidatura pelo Indeed).</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!job?.running && <button disabled={!ext.installed || !pending.length} onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
+          {!job?.running && <button disabled={!ext.installed || !pending.length} title={!ext.installed ? 'O envio automático precisa da extensão instalada. Sem ela, abra a vaga e candidate-se manualmente.' : !pending.length ? 'Nenhuma vaga na fila para as plataformas com envio automático.' : 'Enviar as vagas da fila'}
+            onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
             className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
             {`Iniciar envio${pending.length ? ` (${pending.length})` : ''}`}
           </button>}
+          {!ext.installed && !job?.running && <span className="text-xs text-slate-500">Envio automático indisponível sem a extensão — abra cada vaga pelo link e candidate-se manualmente.</span>}
           {job?.running && <span className="text-sm text-slate-600">{job.paused ? 'Pausado' : job.ctl === 'pause' ? 'Pausando (termina a vaga atual)' : job.ctl === 'stop' ? 'Parando (termina a vaga atual)' : 'Enviando'} {job.done}/{job.total}</span>}
           {job?.running && !job.paused && job.ctl !== 'pause' && <button onClick={async () => { await ext.applyPause(); ext.applyJobGet() }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Pausar</button>}
           {job?.running && (job.paused || job.ctl === 'pause') && <button onClick={async () => { await ext.applyResume(); ext.applyJobGet() }} className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">Continuar</button>}
           {job?.running && <button onClick={async () => { await ext.applyStop(); ext.applyJobGet() }} className="rounded-lg border border-rose-300 px-3 py-2 text-sm text-rose-700">Parar</button>}
-          {!job?.running && retryable.length > 0 && <button disabled={!ext.installed} onClick={() => { setQueue((q) => q.map((x) => (retryable.some((r) => r.id === x.id) ? { ...x, status: 'fila', note: 'na fila de novo' } : x))); start(retryable) }}
+          {!job?.running && retryable.length > 0 && <button disabled={!ext.installed} title={!ext.installed ? 'O envio automático precisa da extensão instalada.' : 'Tentar de novo as vagas que falharam'} onClick={() => { setQueue((q) => q.map((x) => (retryable.some((r) => r.id === x.id) ? { ...x, status: 'fila', note: 'na fila de novo' } : x))); start(retryable) }}
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Reiniciar as que falharam ({retryable.length})</button>}
         </div>
       </div>
@@ -155,16 +158,16 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
           {queue.map((q) => (
             <li key={q.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <span className="min-w-0 flex-1">
-                <a href={q.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 hover:underline">{q.title}</a>
-                {q.company && <span className="text-slate-500"> · {q.company}</span>}
+                <a href={q.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 hover:underline">{cleanText(q.title)}</a>
+                {q.company ? <span className="text-slate-500"> · {cleanText(q.company)}</span> : <span className="text-slate-400"> · empresa não informada na vaga</span>}
                 {!AUTO[q.platform] && <span className="ml-1 text-xs text-slate-400">(candidatura automática ainda não disponível nesta plataforma)</span>}
                 {q.note && <span className="block text-xs text-slate-500">{q.note}</span>}
                 {q.cvHighlights && <span className="block text-xs text-sky-700">Currículo desta vaga destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
-                {q.questions?.length > 0 && q.status === 'voce' && <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => (typeof x === 'string' ? x : x.label)).join(' · ')}</span>}
+                {q.questions?.length > 0 && q.status === 'voce' && <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => cleanText(typeof x === 'string' ? x : x.label)).join(' · ')}</span>}
               </span>
               <span className="flex items-center gap-2">
                 <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${TONE[q.status]}`}>{LABEL[q.status]}</span>
-                <button onClick={() => makeCv(q)} disabled={!ext.installed || cvBusy === q.id} title="PDF com o seu currículo base, competências que a vaga cita primeiro" className="rounded border border-slate-300 px-2 py-0.5 text-xs disabled:opacity-50">{cvBusy === q.id ? 'Gerando…' : 'Currículo desta vaga'}</button>
+                <button onClick={() => makeCv(q)} disabled={!ext.installed || cvBusy === q.id} title={!ext.installed ? 'O currículo desta vaga precisa da extensão para ler a vaga. Sem ela, use o PDF do currículo base na aba “Currículo base”.' : 'PDF com o seu currículo base, competências que a vaga cita primeiro'} className="rounded border border-slate-300 px-2 py-0.5 text-xs disabled:opacity-50">{cvBusy === q.id ? 'Gerando…' : 'Currículo desta vaga'}</button>
                 {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button onClick={() => setAnswering(q)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Responder</button>}
                 {q.status !== 'fila' && q.status !== 'enviada' && q.status !== 'ja' && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
                 <button onClick={() => setQueue((x) => x.filter((y) => y.id !== q.id))} className="text-xs text-slate-400 hover:text-red-600">Tirar</button>

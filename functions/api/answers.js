@@ -1,7 +1,7 @@
 // POST /api/answers — sugere respostas para perguntas de candidatura (questionários das plataformas)
 // a partir do currículo base (que já inclui o LinkedIn) e das Configurações. Toda sugestão precisa
 // de uma evidência que exista nesses textos; sem evidência, a pergunta fica para a pessoa responder.
-import { json, norm, clip, requireUser, runJson } from '../../lib/ai.js'
+import { json, norm, clip, cleanText, requireUser, runJson } from '../../lib/ai.js'
 
 const bare = (s) => norm(s).replace(/[^a-z0-9#+]+/g, ' ').replace(/\s+/g, ' ').trim()
 // Evidência vale se a maior parte das palavras dela aparece na fonte (permite cortes e reticências).
@@ -52,8 +52,8 @@ export function validate(questions, data, resume, facts) {
   const list = Array.isArray(data?.respostas) ? data.respostas : []
   return questions.map((q, i) => {
     const r = list.find((x) => String(x?.id) === String(q.id)) || list[i] || {}
-    let resposta = clip(r.resposta, q.max || 500).trim()
-    const evidencia = clip(r.evidencia, 400).trim()
+    let resposta = cleanText(clip(r.resposta, q.max || 500))
+    const evidencia = cleanText(clip(r.evidencia, 400))
     let confianca = ['alta', 'parcial'].includes(r.confianca) ? r.confianca : 'nenhuma'
     const fromResume = evidenceOk(evidencia, resume), fromFacts = evidenceOk(evidencia, facts)
     if (!resposta || !(fromResume || fromFacts)) { confianca = 'nenhuma'; resposta = '' }
@@ -179,8 +179,8 @@ export function validateAuto(questions, data, resume, facts) {
   const list = Array.isArray(data?.respostas) ? data.respostas : []
   return questions.map((q, i) => {
     const r = list.find((x) => String(x?.id) === String(q.id)) || list[i] || {}
-    let resposta = clip(r.resposta, q.max || 500).trim()
-    const evidencia = clip(r.evidencia, 400).trim()
+    let resposta = cleanText(clip(r.resposta, q.max || 500))
+    const evidencia = cleanText(clip(r.evidencia, 400))
     const firstYear = Math.min(...(String(resume).match(/\b(19|20)\d{2}\b/g) || ['2026']).map(Number))
     const years = YEARS_Q.test(q.label) && /^\d{1,2}$/.test(resposta) && +resposta <= Math.max(0, 2026 - firstYear)
     const absent = /^ausente$/i.test(evidencia) && (/^0$/.test(resposta) || /^n[aã]o$/i.test(resposta))

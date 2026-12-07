@@ -51,8 +51,8 @@ export default function ExtensionBanner() {
             <p className="font-semibold">A extensão Me Recruta não está instalada neste navegador.</p>
             <p className="text-emerald-900/80">
               {unsupported
-                ? 'Ela funciona no Google Chrome e no Microsoft Edge.'
-                : 'Com ela, o painel mostra em quais plataformas você está logado e preenche seus perfis com os seus dados.'}
+                ? 'Ela funciona no Google Chrome e no Microsoft Edge — e é opcional: sem ela você continua usando o painel, a fila e os currículos adaptados.'
+                : 'Com ela, o painel mostra em quais plataformas você está logado e preenche seus perfis com os seus dados. Ela é opcional — o envio automático é o único recurso que precisa dela.'}
             </p>
             {!unsupported && (
               <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}

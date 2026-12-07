@@ -6,6 +6,25 @@ const HEADERS = /^(resumo|perfil|objetivo|sobre( mim)?|experi[êe]ncias?( profis
 const SKILL_HEADERS = /^(habilidades|compet[êe]ncias|conhecimentos?( t[ée]cnicos?)?|skills|qualifica[çc][õo]es|stack|tecnologias|ferramentas)\s*:?$/i
 export const isHeader = (s) => HEADERS.test(String(s || '').trim())
 
+// Divide uma linha de competências sem quebrar o que está entre parênteses:
+// "AWS (ECS, ECR, ALB, S3)" é UMA competência, não quatro ("(ECS", "ECR"...).
+// Separadores fora de parênteses: vírgula, ponto e vírgula, •, ·, | e " - ".
+function splitSkillsLine(line) {
+  const out = []
+  let cur = '', depth = 0
+  const flush = () => { const v = cur.trim().replace(/^[-–*▪●]\s*/, ''); if (v) out.push(v); cur = '' }
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === '(') depth++
+    if (ch === ')') depth = Math.max(0, depth - 1)
+    if (depth === 0 && (ch === ',' || ch === ';' || ch === '•' || ch === '·' || ch === '|')) { flush(); continue }
+    if (depth === 0 && ch === '-' && /\s/.test(line[i - 1] || '') && /\s/.test(line[i + 1] || '')) { flush(); continue }
+    cur += ch
+  }
+  flush()
+  return out
+}
+
 const clean = (s) => s.replace(/\s+/g, ' ').trim()
 
 export function parseResume(text) {
@@ -52,7 +71,7 @@ export function parseResume(text) {
     const items = []
     for (const l of lines.slice(sIdx + 1)) {
       if (HEADERS.test(l)) break
-      l.split(/[,;•·|]|\s-\s/).map((x) => clean(x.replace(/^[-–*▪●]\s*/, ''))).forEach((x) => {
+      splitSkillsLine(l).map((x) => clean(x)).forEach((x) => {
         if (x.length >= 2 && x.length <= 40 && !/[:.]$/.test(x) && x.split(' ').length <= 5) items.push(x)
       })
       if (items.length >= 30) break
