@@ -13,7 +13,13 @@ export default function Root() {
   useEffect(() => {
     if (!supabase) { initStore(null).then(() => setReady(true)); return }
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const { data: sub } = supabase.auth.onAuthStateChange((e, s) => {
+      // Sessão que caiu sem a pessoa clicar em "Sair" (expirou ou foi encerrada): avisa na tela de entrada.
+      if (e === 'SIGNED_OUT' && !sessionStorage.getItem('mr:signingOut')) sessionStorage.setItem('mr:sessionLost', '1')
+      if (e === 'SIGNED_IN') sessionStorage.removeItem('mr:sessionLost')
+      sessionStorage.removeItem('mr:signingOut')
+      setSession(s)
+    })
     return () => sub.subscription.unsubscribe()
   }, [])
 
@@ -30,7 +36,7 @@ export default function Root() {
   else if (!session) page = <Auth />
   else if (err) page = <p className="p-8 text-red-600">{err}</p>
   else if (!ready) page = <p className="p-8 text-slate-500">Carregando seus dados…</p>
-  else page = <App key={userId} user={session.user} onSignOut={() => supabase.auth.signOut()} />
+  else page = <App key={userId} user={session.user} onSignOut={() => { sessionStorage.setItem('mr:signingOut', '1'); return supabase.auth.signOut({ scope: 'local' }) }} />
   return (
     <>
       <ExtensionBanner />

@@ -347,6 +347,8 @@ async function runDaily(force = false) {
   if (!force && (state.lastRun === t || new Date().getHours() < hour)) return { skipped: 'fora do horário ou já rodou hoje' }
   const cur = await get('applyJob', null)
   if (cur?.running) return { skipped: 'fila manual em andamento' }
+  const st = (await checkConnections())?.catho
+  if (st && st.logged === false) { await notifyConnection({ id: 'catho', kind: 'saiu' }); return { skipped: 'Catho desconectada' } }
   await set({ dailyState: { ...state, lastRun: t, lastAt: new Date().toISOString() } })
   const limit = Math.max(0, Number(cfg?.catho ?? 0))
   const sentToday = ((await get('applyLog', {}))[t] || {}).catho || 0
@@ -362,9 +364,61 @@ async function runDaily(force = false) {
   const job = await applyJobs(found, { maxOk: remaining, source: 'agendado' })
   return { sent: job.results.filter((r) => r.ok && !r.already).length }
 }
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('daily-apply', { periodInMinutes: 30 }))
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create('daily-apply', { periodInMinutes: 30 }))
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'daily-apply') runDaily().catch(() => {}) })
+const setupAlarms = () => { chrome.alarms.create('daily-apply', { periodInMinutes: 30 }); chrome.alarms.create('conn-check', { periodInMinutes: 60 }); checkConnections().catch(() => {}) }
+chrome.runtime.onInstalled.addListener(setupAlarms)
+chrome.runtime.onStartup.addListener(setupAlarms)
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'daily-apply') runDaily().catch(() => {})
+  if (a.name === 'conn-check') checkConnections().catch(() => {})
+})
+
+// ---- Manter as conexões: vigia o login de cada plataforma pelo cookie de sessão ----
+// Lê só nome e validade do cookie (nunca o valor). De hora em hora e quando o cookie muda.
+const LOGIN_URL = { linkedin: 'https://www.linkedin.com/login', catho: 'https://www.catho.com.br/area-candidato/', gupy: 'https://login.gupy.io/candidates/signin', indeed: 'https://secure.indeed.com/auth', solides: 'https://vagas.solides.com.br/' }
+async function checkConnections() {
+  const status = await get('status', {})
+  const changes = []
+  for (const [id, site] of Object.entries(ER_SITES)) {
+    const ac = site.authCookies
+    if (!ac) continue
+    const cookies = (await Promise.all(ac.names.map((name) => chrome.cookies.get({ url: ac.url, name }).catch(() => null)))).filter(Boolean)
+    const logged = cookies.length > 0
+    const exp = cookies.map((c) => c.expirationDate).filter(Boolean)
+    const expiresAt = exp.length ? new Date(Math.min(...exp) * 1000).toISOString() : null
+    const prev = status[id] || {}
+    if (prev.logged === true && !logged) changes.push({ id, kind: 'saiu' })
+    if (logged && expiresAt && Date.parse(expiresAt) - Date.now() < 3 * 864e5) changes.push({ id, kind: 'expira', expiresAt })
+    await saveStatus(id, { logged, via: 'cookie', cookieExpiresAt: expiresAt, ...(logged ? {} : { account: '' }) })
+  }
+  for (const c of changes) await notifyConnection(c)
+  return get('status', {})
+}
+const notifiedNow = new Set()
+async function notifyConnection({ id, kind, expiresAt }) {
+  const key = `${id}:${kind}:${new Date().toDateString()}`
+  if (notifiedNow.has(key)) return // checagens simultâneas
+  notifiedNow.add(key)
+  const sent = await get('connNotified', {})
+  if (sent[key]) return // no máximo um aviso por plataforma/tipo/dia
+  sent[key] = true
+  await set({ connNotified: Object.fromEntries(Object.entries(sent).slice(-50)) })
+  const name = ER_SITES[id]?.name || id
+  const auto = (await get('profile', null))?.autoApply?.enabled && id === 'catho'
+  const message = kind === 'saiu'
+    ? `Sua conta no ${name} foi desconectada.${auto ? ' O envio diário fica parado até você entrar de novo.' : ''} Clique para entrar.`
+    : `O login no ${name} expira em ${Math.max(0, Math.round((Date.parse(expiresAt) - Date.now()) / 864e5))} dia(s). Entre de novo para não perder a conexão.`
+  chrome.notifications.create(`conn:${id}:${Date.now()}`, { type: 'basic', iconUrl: 'icons/icon128.png', title: 'Me Recruta — conexão', message, priority: 1 })
+}
+chrome.notifications.onClicked.addListener((nid) => {
+  const id = nid.split(':')[1]
+  if (nid.startsWith('conn:') && LOGIN_URL[id]) chrome.tabs.create({ url: LOGIN_URL[id] })
+})
+let connTimer = null
+chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
+  const watched = Object.values(ER_SITES).some((s) => s.authCookies?.names.includes(cookie.name) && cookie.domain.replace(/^\./, '').endsWith(new URL(s.authCookies.url).hostname.replace(/^www\./, '')))
+  if (!watched || (removed && cause === 'overwrite')) return
+  clearTimeout(connTimer); connTimer = setTimeout(() => checkConnections().catch(() => {}), 3000)
+})
 
 // ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
 const GUPY_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'on-site' }
@@ -482,6 +536,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'applyjob:get': return get('applyJob', null)
       case 'daily:status': return { log: await get('applyLog', {}), state: await get('dailyState', {}), found: await get('autoFound', null) }
       case 'daily:run': runDaily(true); return { ok: true }
+      case 'conn:check': return checkConnections()
       case 'autofound:clear': await set({ autoFound: { at: new Date().toISOString(), items: [] } }); return true
       case 'cv:set': return setJobCv(msg.url, msg.file)
       case 'job:text': return jobText(msg.url)

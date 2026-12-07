@@ -36,7 +36,7 @@ export default function useExtension() {
       const m = e.data
       if (!m || m.source !== 'er-ext') return
       if (m.type === 'pong') {
-        setInstalled((was) => { if (!was) setTimeout(refresh, 0); return true })
+        setInstalled((was) => { if (!was) setTimeout(() => { request('conn:check').finally(refresh) }, 0); return true })
         setVersion(String(m.version || ''))
       } else if (m.type === 'reply') {
         const r = pending.current.get(m.reqId)
@@ -63,6 +63,7 @@ export default function useExtension() {
     setJobCv: (url, file) => request('cv:set', { url, file }),
     jobText: (url) => request('job:text', { url }),
     dailyStatus: () => request('daily:status'),
+    checkConnections: async () => { const st = await request('conn:check'); if (st) setStatus(st); return st },
     dailyRun: () => request('daily:run'),
     clearAutoFound: () => request('autofound:clear'),
     applyJobGet: async () => { const j = await request('applyjob:get'); setApplyJob(j || null); return j },

@@ -7,6 +7,8 @@ const ER_SITES = {
     name: 'LinkedIn',
     hosts: ['linkedin.com'],
     checkUrl: 'https://www.linkedin.com/feed/',
+    // Cookie que só existe com login (a extensão lê só o nome e a validade, nunca o valor).
+    authCookies: { url: 'https://www.linkedin.com/', names: ['li_at'] },
     profileUrl: 'https://www.linkedin.com/in/me/',
     loginPath: /\/(login|authwall|signup|checkpoint\/lg|uas\/login)/i,
     // Layout dez/2026: cabeçalho sem ids; links de Mensagens/Notificações só existem logado.
@@ -26,6 +28,7 @@ const ER_SITES = {
     name: 'Catho',
     hosts: ['catho.com.br'],
     checkUrl: 'https://www.catho.com.br/area-candidato/',
+    authCookies: { url: 'https://www.catho.com.br/', names: ['cactk'] },
     loginPath: /\/(signin|login|signup|cadastro)/i,
     signedIn: ['[data-testid*="user-menu"]', '[class*="UserMenu"]', 'a[href*="/area-candidato"][class*="user" i]', 'a[href*="logout"]'],
     signedOut: ['a[href*="/signin"]', 'a[href*="/login"]', 'input[name="password"]'],

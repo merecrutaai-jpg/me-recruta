@@ -7,7 +7,7 @@ export default function Auth() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState({ type: '', text: '' })
+  const [msg, setMsg] = useState(() => (sessionStorage.getItem('mr:sessionLost') ? { type: 'info', text: 'Sua sessão terminou (ela expira se ficar muito tempo sem uso ou se a conta sair de todos os aparelhos). Entre de novo: seus dados e a extensão continuam como estavam.' } : { type: '', text: '' }))
 
   const redirect = window.location.origin + window.location.pathname
 

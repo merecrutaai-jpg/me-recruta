@@ -4,7 +4,13 @@ import { useEffect, useRef, useState } from 'react'
 // Chave publicável: feita para ficar no navegador. A segurança vem das regras (RLS) do banco.
 const URL = import.meta.env.VITE_SUPABASE_URL
 const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
-export const supabase = URL && KEY ? createClient(URL, KEY) : null
+// Sessão persistente e renovada sozinha; cada aparelho tem a sua (sair aqui não derruba os outros).
+export const supabase = URL && KEY ? createClient(URL, KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'mr-auth' },
+}) : null
+const LEGACY_KEY = URL ? `sb-${new globalThis.URL(URL).hostname.split('.')[0]}-auth-token` : ''
+// Migra a sessão salva com o nome antigo (para ninguém precisar entrar de novo).
+try { if (LEGACY_KEY && !localStorage.getItem('mr-auth') && localStorage.getItem(LEGACY_KEY)) localStorage.setItem('mr-auth', localStorage.getItem(LEGACY_KEY)) } catch { /* sem storage */ }
 
 // ---- Estado do usuário: localStorage (rápido, offline) + tabela user_state (conta) ----
 let uid = 'local'

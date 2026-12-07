@@ -134,7 +134,8 @@ function Dashboard({ progress, apps, skills, setSkills, ext, prefs, setPrefs, re
   const statusOf = (id) => {
     const e = ext.installed ? ext.status[id] : null
     if (!e || e.logged == null) return { known: false, logged: false }
-    return { known: true, logged: !!e.logged, account: e.account ? String(e.account) : '', when: e.checkedAt ? fmt(e.checkedAt) : '' }
+    const days = e.cookieExpiresAt ? Math.round((Date.parse(e.cookieExpiresAt) - Date.now()) / 864e5) : null
+    return { known: true, logged: !!e.logged, account: e.account ? String(e.account) : '', when: e.checkedAt ? fmt(e.checkedAt) : '', expiresDays: days, watched: e.via === 'cookie' }
   }
   const logged = PLATFORMS.filter((p) => statusOf(p.id).logged).length
   const open = PLATFORMS.find((p) => p.id === openId)
@@ -173,7 +174,9 @@ function Dashboard({ progress, apps, skills, setSkills, ext, prefs, setPrefs, re
                         : !st.known ? <span className="text-amber-700">Ainda não verificado — abra o site</span>
                         : st.logged ? <span className="font-medium text-emerald-600">● Logado{st.account ? ` como ${st.account}` : ''}</span>
                         : <span className="text-slate-400">○ Não logado</span>}
-                      {st.known && <div className="text-slate-400">Detectado pela extensão · {st.when}</div>}
+                      {st.known && <div className="text-slate-400">{st.watched ? 'Conexão vigiada pela extensão' : 'Detectado ao visitar o site'} · {st.when}</div>}
+                      {st.logged && st.expiresDays != null && st.expiresDays <= 7 && <div className="font-medium text-amber-700">Login expira em {Math.max(0, st.expiresDays)} dia(s): entre de novo</div>}
+                      {ext.installed && st.known && !st.logged && st.watched && <div className="font-medium text-amber-700">Conexão perdida: clique em “Abrir login”</div>}
                     </div>
                   </div>
                 </div>
