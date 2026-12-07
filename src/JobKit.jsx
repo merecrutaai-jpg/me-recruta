@@ -4,6 +4,7 @@
 // e a próxima ação — nunca um botão mudo.
 import { useState } from 'react'
 import { cleanText } from './text'
+import { PIPO } from './mascote'
 
 async function copyText(text, setCopied, key) {
   try { await navigator.clipboard.writeText(text) } catch {
@@ -63,6 +64,11 @@ export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, o
                   : <button onClick={onDownloadLocal} className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white">Baixar PDF do kit</button>}
                 <button onClick={onOpenJob} className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 font-medium text-sky-800">Abrir vaga em nova aba →</button>
               </div>
+              {/* Dica do Pipo quando o kit está pronto. */}
+              <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-emerald-900">
+                <img src={PIPO.hero} alt="Pipo voando com um mini currículo" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                <span><strong>Kit pronto!</strong> É só baixar, copiar e enviar — o Pipo já deixou tudo no jeito. ✈️</span>
+              </p>
               {!kit.pdf_url && <p className="text-xs text-slate-500">O PDF do servidor não ficou guardado (bucket “kits” ainda não configurado). O botão acima gera o PDF no seu navegador, com o mesmo conteúdo.</p>}
               <div>
                 <h4 className="font-semibold">Respostas prontas para colar</h4>
