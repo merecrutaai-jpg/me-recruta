@@ -140,7 +140,7 @@
   }
 
   window.erIndeedApply = apply
-  chrome.runtime?.onMessage?.addListener((msg, _s, reply) => {
+  globalThis.chrome?.runtime?.onMessage?.addListener((msg, _s, reply) => {
     if (msg?.type !== 'indeedapply:run') return
     apply({ answers: msg.answers, cv: msg.cv, dryRun: !!msg.dryRun }).then(reply, (e) => reply({ ok: false, error: String(e) }))
     return true

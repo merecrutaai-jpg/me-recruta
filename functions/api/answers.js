@@ -84,6 +84,34 @@ export function termsMissing(label, resume) {
 const pick = (q, re) => (q.options || []).find((o) => re.test(o))
 const salaryRange = (t) => { const m = String(t || '').match(/R\$\s*([\d.]+)(?:,\d+)?\s*(?:[–-]|a|at[ée])\s*R?\$?\s*([\d.]+)/i); if (!m) return null; const a = +m[1].replace(/\./g, ''), b = +m[2].replace(/\./g, ''); return a && b ? { min: Math.min(a, b), max: Math.max(a, b) } : null }
 
+// Experiências com datas do currículo base: [{start, end, text}] (meses desde o ano 0).
+const MESES = { jan: 0, fev: 1, feb: 1, mar: 2, abr: 3, apr: 3, mai: 4, may: 4, jun: 5, jul: 6, ago: 7, aug: 7, set: 8, sep: 8, out: 9, oct: 9, nov: 10, dez: 11, dec: 11 }
+const NOW = 2026 * 12 + 11
+export function resumePeriods(resume) {
+  // só a seção de experiência (formação também tem datas)
+  const all = String(resume || '')
+  const k = all.search(/\n\s*experi[eê]ncias?( profissional| profissionais)?\s*\n/i)
+  const t = k >= 0 ? all.slice(k) : all
+  const re = /\b(jan|fev|feb|mar|abr|apr|mai|may|jun|jul|ago|aug|set|sep|out|oct|nov|dez|dec)\w*\.?\s+(\d{4})\s*[–-]\s*(atual|presente|o momento|(jan|fev|feb|mar|abr|apr|mai|may|jun|jul|ago|aug|set|sep|out|oct|nov|dez|dec)\w*\.?\s+(\d{4}))/gi
+  const hits = [...t.matchAll(re)]
+  return hits.map((m, i) => {
+    const start = +m[2] * 12 + MESES[m[1].toLowerCase()]
+    const end = /^(atual|presente|o momento)$/i.test(m[3]) ? NOW : +m[5] * 12 + MESES[m[4].toLowerCase()]
+    // texto da experiência: da linha do título (antes das datas) até as próximas datas
+    const from = t.lastIndexOf('\n', t.lastIndexOf('\n', m.index - 1) - 1)
+    const to = hits[i + 1] ? t.lastIndexOf('\n', t.lastIndexOf('\n', hits[i + 1].index - 1) - 1) : t.length
+    return { start, end, text: t.slice(Math.max(0, from), Math.max(to, m.index)) }
+  }).filter((p) => p.end >= p.start)
+}
+// Anos (arredondados para baixo) somando os períodos em que o termo aparece, sem contar sobreposição.
+export function yearsWith(resume, term) {
+  const k = bare(term)
+  const months = new Set()
+  for (const p of resumePeriods(resume)) if (bare(p.text).includes(k)) for (let m = p.start; m <= p.end; m++) months.add(m)
+  return months.size ? Math.max(1, Math.round(months.size / 12)) : 0 // arredondado; menos de 6 meses conta 1
+}
+const EDU_Q = /(gradua|completa|forma[cç][aã]o|curso superior|bacharel|ensino superior)/i
+
 // Regras fixas (sem IA). Devolve {resposta, origem, motivo} ou null para a IA responder.
 export function ruleAnswer(q, { resume, prefs, job }) {
   const label = q.label || ''
@@ -104,7 +132,20 @@ export function ruleAnswer(q, { resume, prefs, job }) {
     if (q.options?.length) return null
     return { resposta: prefs?.salaryText || 'A combinar', origem: 'regra', motivo: 'pretensão “a combinar” (Configurações)' }
   }
+  // Formação: "Completa em X, Y ou áreas afins?" → Sim se alguma área citada está na formação do currículo.
+  const yes = pick(q, /^sim$|^yes$/i)
+  if (yes && EDU_Q.test(label)) {
+    const edu = bare(String(resume).slice(String(resume).search(/\n\s*(educa[cç][aã]o|forma[cç][aã]o)\s*\n/i)).split(/\n\s*experi[eê]ncia/i)[0])
+    const areas = label.split(/,|\bou\b|\be\b|\?|:/).map((x) => bare(x.replace(/^.*\bem\b/i, ''))).filter((x) => x.split(' ').length >= 2 && x.length > 8)
+    const hit = areas.find((a) => edu.includes(a))
+    if (hit) return { resposta: yes, origem: 'regra', motivo: `“${hit}” está na sua formação` }
+  }
   const missing = termsMissing(label, resume)
+  // Anos com uma ferramenta que está no currículo: soma dos períodos das experiências que a citam.
+  if (YEARS_Q.test(label) && !missing.length && !q.options?.length) {
+    const terms = (String(label).match(/\p{L}[\p{L}\p{N}.+#-]*/gu) || []).filter((w, i) => i > 0 && (/^\p{Lu}/u.test(w) || /[.+#]/.test(w)) && !QWORDS.has(bare(w)))
+    if (terms.length === 1 && yearsWith(resume, terms[0])) { const y = yearsWith(resume, terms[0]); return { resposta: String(y), origem: 'regra', motivo: `${terms[0]} aparece em experiências que somam ${y} ano(s) no currículo` } }
+  }
   if (missing.length) {
     if (YEARS_Q.test(label)) { const o = q.options?.length ? pick(q, /^(0|nenhum|menos de 1|n[aã]o|sem experi)/i) : '0'; if (o) return { resposta: o, origem: 'regra', motivo: `${missing.join(', ')} não aparece no seu currículo` } }
     const no = pick(q, /^n[aã]o$|^no$/i)
