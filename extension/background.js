@@ -98,7 +98,10 @@ async function sendToTab(tabId, msg, tries = 6) {
     try { const r = await chrome.tabs.sendMessage(tabId, msg); if (r) return r } catch { /* script ainda carregando */ }
     await sleep(1500)
   }
-  return { ok: false, error: `a página não respondeu ao pedido “${msg?.type || 'desconhecido'}” — recarregue a página e tente de novo` }
+  // Motivo específico (Fase 2): diz o que estava sendo tentado e quantas vezes,
+  // em vez do genérico "a página não respondeu".
+  const action = { 'cathoapply:run': 'candidatar na Catho', 'liapply:run': 'candidatar no LinkedIn', 'indeedapply:run': 'candidatar no Indeed', 'liskills:read': 'ler as competências do LinkedIn', 'catho:read': 'ler o perfil da Catho' }[msg?.type] || `executar “${msg?.type || 'pedido desconhecido'}”`
+  return { ok: false, error: `a página da vaga não respondeu ao pedido de ${action} depois de ${tries} tentativas — recarregue a página e tente de novo`, code: 'pagina-sem-resposta' }
 }
 
 async function skillsBase() {

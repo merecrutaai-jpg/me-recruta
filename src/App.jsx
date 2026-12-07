@@ -15,7 +15,7 @@ import { FIELDS } from './Generate'
 import { supabase, useStored, getLocal, setLocal, deleteMyData } from './supabase'
 import { adaptationFor } from './adaptation'
 import { cleanText, formatSavedAt } from './text'
-import { facts as answerFacts } from './AnswerPanel'
+import { facts as answerFacts, qkey } from './AnswerPanel'
 import { exclusionList, excludedBy } from './exclusions'
 import { MODES, acceptedModes } from './workModes'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
@@ -32,6 +32,9 @@ export default function App({ user, onSignOut }) {
   const [roles, setRoles] = useStored('er.roles', [])
   const [gen, setGen] = useStored('er.gen', null)
   const [audit] = useStored('er.audit', {})
+  // Edição direta de uma resposta do banco, vinda da fila ("Precisa de você"):
+  // abre Configurações já no item certo, sem reabrir outra tela.
+  const [bankEdit, setBankEdit] = useState(null)
   const [prefs, setPrefs] = useStored('er.prefs', {
     name: '', roles: '', city: '', remote: 'sim', salMin: '', salMax: '', blocked: '', source: 'Currículo em anexo',
   })
@@ -139,14 +142,14 @@ export default function App({ user, onSignOut }) {
           </>
         )}
         {tab === 'Mercado' && <Market ext={ext} prefs={prefs} setPrefs={setPrefs} skills={skills} resume={resume} goTo={setTab} />}
-        {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} resume={resume} skills={skills} setSkills={setSkills} />}
+        {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} resume={resume} skills={skills} setSkills={setSkills} bankEdit={bankEdit} setBankEdit={setBankEdit} onBankEditDone={() => setBankEdit(null)} />}
         {tab === 'Plano por plataforma' && <>
           <ProfileAudit ext={ext} prefs={prefs} resume={resume} />
           <details className="mt-8"><summary className="cursor-pointer text-sm text-slate-600">Checklist geral por plataforma</summary><div className="mt-4"><Plan checks={checks} setChecks={setChecks} adaptation={adaptation} /></div></details>
         </>}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
-        {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
+        {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} onEditBankAnswer={(label) => { setBankEdit(label); setTab('Configurações') }} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
         {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}
       </main>
     </div>
@@ -356,7 +359,13 @@ function Applications({ apps, setApps, excluded, ext }) {
   const copy = async () => { try { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* sem clipboard */ } }
   const [form, setForm] = useState(empty)
   const [filter, setFilter] = useState('todas')
-  const list = useMemo(() => (filter === 'todas' ? apps : apps.filter((a) => a.platform === filter)), [apps, filter])
+  const [statusFilter, setStatusFilter] = useState('todos')
+  const [page, setPage] = useState(1)
+  const PAGE_SIZE = 10
+  const filtered = useMemo(() => apps.filter((a) => (filter === 'todas' || a.platform === filter) && (statusFilter === 'todos' || a.status === statusFilter)), [apps, filter, statusFilter])
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const cur = Math.min(page, pages)
+  const list = filtered.slice((cur - 1) * PAGE_SIZE, cur * PAGE_SIZE)
 
   const save = (e) => {
     e.preventDefault()
@@ -404,11 +413,15 @@ function Applications({ apps, setApps, excluded, ext }) {
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <button onClick={copy} className="ml-auto order-last rounded-lg border border-slate-300 bg-white px-3 py-1">{copied ? 'Copiado!' : 'Copiar relatório'}</button>
         {['todas', ...PLATFORMS.map((p) => p.id)].map((f) => (
-          <button key={f} onClick={() => setFilter(f)}
+          <button key={f} onClick={() => { setFilter(f); setPage(1) }}
             className={`rounded-full px-3 py-1 ${filter === f ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200'}`}>
             {f === 'todas' ? 'Todas' : PLATFORMS.find((p) => p.id === f).name}
           </button>
         ))}
+        <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }} className="rounded-full border border-slate-200 bg-white px-3 py-1" aria-label="Filtrar candidaturas por status">
+          <option value="todos">Todos os status</option>
+          {STATUS.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -417,7 +430,7 @@ function Applications({ apps, setApps, excluded, ext }) {
             <tr>{['Data', 'Plataforma', 'Empresa', 'Cargo', 'Aderência', 'Status', ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
-            {list.length === 0 && <tr><td colSpan="7" className="px-4 py-6 text-center text-slate-400">Nenhuma candidatura ainda.</td></tr>}
+            {filtered.length === 0 && <tr><td colSpan="7" className="px-4 py-6 text-center text-slate-400">Nenhuma candidatura neste filtro.</td></tr>}
             {list.map((a) => (
               <tr key={a.id} className="border-t border-slate-100">
                 <td className="px-4 py-3">{a.date}</td>
@@ -441,6 +454,15 @@ function Applications({ apps, setApps, excluded, ext }) {
           </tbody>
         </table>
       </div>
+      {filtered.length > PAGE_SIZE && (
+        <div className="flex items-center justify-between text-sm text-slate-500">
+          <span>Mostrando {list.length} de {filtered.length} candidatura(s) · página {cur} de {pages}</span>
+          <span className="flex gap-2">
+            <button disabled={cur <= 1} onClick={() => setPage(cur - 1)} className="rounded border border-slate-300 bg-white px-3 py-1 disabled:opacity-50">← Anterior</button>
+            <button disabled={cur >= pages} onClick={() => setPage(cur + 1)} className="rounded border border-slate-300 bg-white px-3 py-1 disabled:opacity-50">Próxima →</button>
+          </span>
+        </div>
+      )}
     </div>
   )
 }
@@ -481,8 +503,23 @@ function Resume({ resume, setResume, reset }) {
   )
 }
 
-function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) {
-  const [fillMsg, setFillMsg] = useState('')
+// Edição de uma resposta do banco: o valor inicial vem da prop e o componente
+// remonta por chave, sem setState dentro de effect.
+function BankAnswerEdit({ value, onSave, onCancel }) {
+  const [v, setV] = useState(value)
+  return (
+    <span className="block">
+      <textarea value={v} onChange={(e) => setV(e.target.value)} rows={2} autoFocus
+        className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs outline-none focus:border-slate-900" />
+      <span className="mt-1 flex gap-2">
+        <button type="button" onClick={() => onSave(v)} className="rounded bg-slate-900 px-2 py-1 text-white">Salvar</button>
+        <button type="button" onClick={onCancel} className="text-slate-500">Cancelar</button>
+      </span>
+    </span>
+  )
+}
+
+function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills, bankEdit, setBankEdit, onBankEditDone }) {  const [fillMsg, setFillMsg] = useState('')
   const refill = () => {
     const r = prefillFromResume(resume, prefs, skills)
     setPrefs({ ...r.prefs, prefilledFields: r.filled }); setSkills(r.skills)
@@ -574,13 +611,32 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
         </div>
         <div className="text-sm md:col-span-2">
           <span className="mb-1 block font-medium text-slate-600">Banco de respostas de questionários</span>
+          {bankEdit && <p className="mb-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">Editando a resposta para: “{bankEdit}” (veio da fila — “Precisa de você”).</p>}
           {Object.keys(prefs.answerBank || {}).length === 0
             ? <span className="text-xs text-slate-400">Vazio. Quando você responder um questionário de vaga, pode guardar as respostas para perguntas iguais.</span>
-            : <ul className="space-y-1">{Object.entries(prefs.answerBank).map(([k, v]) => (
-              <li key={k} className="flex items-start justify-between gap-2 rounded border border-slate-200 p-2 text-xs">
-                <span><span className="block text-slate-500">{k}</span><span className="text-slate-800">{v}</span></span>
-                <button type="button" onClick={() => setPrefs((p) => { const b = { ...(p.answerBank || {}) }; delete b[k]; return { ...p, answerBank: b } })} className="text-slate-400 hover:text-red-600">Apagar</button>
-              </li>))}</ul>}
+            : <ul className="space-y-1">{Object.entries(prefs.answerBank).map(([k, v]) => {
+              const editing = bankEdit && qkey(bankEdit) === k
+              return (
+                <li key={k} className={`flex items-start justify-between gap-2 rounded border p-2 text-xs ${editing ? 'border-amber-400 bg-amber-50' : 'border-slate-200'}`}>
+                  {editing ? (
+                    <span className="flex-1">
+                      <span className="block text-slate-500">{k}</span>
+                      <BankAnswerEdit key={k} value={v}
+                        onSave={(val) => { setPrefs((p) => ({ ...p, answerBank: { ...(p.answerBank || {}), [k]: val.trim() } })); onBankEditDone?.() }}
+                        onCancel={() => onBankEditDone?.()} />
+                    </span>
+                  ) : (
+                    <>
+                      <span><span className="block text-slate-500">{k}</span><span className="text-slate-800">{v}</span></span>
+                      <span className="flex gap-2">
+                        <button type="button" onClick={() => { setBankEdit?.(k); }} className="text-sky-700 hover:underline">Editar</button>
+                        <button type="button" onClick={() => setPrefs((p) => { const b = { ...(p.answerBank || {}) }; delete b[k]; return { ...p, answerBank: b } })} className="text-slate-400 hover:text-red-600">Apagar</button>
+                      </span>
+                    </>
+                  )}
+                </li>
+              )
+            })}</ul>}
         </div>
       </div>
       <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">

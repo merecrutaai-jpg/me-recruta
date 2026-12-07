@@ -1,0 +1,225 @@
+// Fila única — fonte da verdade dos estados da fila, nas duas modalidades
+// (manual e extensão). Fase 2 do plano técnico.
+// A fila vive no navegador (localStorage `er.applyQueue` + `er.apps`,
+// sincronizados com a conta via `user_state`); não existem ainda tabelas
+// jobs/queue_items no Supabase — isso é Fase 1. Por isso este módulo é
+// propositalmente puro (sem React, sem DOM, sem rede) e testável em Node:
+// os dois modos leem e escrevem os mesmos registros e os mesmos estados.
+import { cleanText } from './text.js'
+import { AUTO_PLATFORMS, autoCfg } from './autoApply.js'
+
+// Estados únicos da fila (plano, §4). Ordem de exibição nos filtros.
+export const QUEUE_STATUSES = ['fila', 'kit', 'aberta', 'enviada', 'nao-enviada', 'pulada', 'voce']
+export const QUEUE_LABEL = {
+  fila: 'Na fila',
+  kit: 'Kit pronto',
+  aberta: 'Aberta',
+  enviada: 'Enviada',
+  'nao-enviada': 'Não enviada',
+  pulada: 'Pulada',
+  voce: 'Precisa de você',
+}
+export const QUEUE_TONE = {
+  fila: 'bg-slate-100 text-slate-700',
+  kit: 'bg-sky-100 text-sky-800',
+  aberta: 'bg-indigo-100 text-indigo-800',
+  enviada: 'bg-emerald-100 text-emerald-800',
+  'nao-enviada': 'bg-red-100 text-red-700',
+  pulada: 'bg-slate-100 text-slate-500',
+  voce: 'bg-amber-100 text-amber-800',
+}
+
+// Estados antigos (pré-Fase 2) → estados únicos. 'ja' era "já enviada antes":
+// continua enviada, com o motivo guardado em `note`.
+export const LEGACY_STATUS = {
+  fila: 'fila',
+  enviada: 'enviada',
+  ja: 'enviada',
+  pulada: 'pulada',
+  voce: 'voce',
+  erro: 'nao-enviada',
+}
+
+// Ordem para desempatar duplicatas: o estado mais avançado vence.
+const RANK = { enviada: 6, voce: 5, 'nao-enviada': 4, pulada: 3, aberta: 2, kit: 1, fila: 0 }
+
+const norm = (s) => cleanText(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+// URL normalizada para deduplicação: host em minúsculas, sem barra final,
+// sem rastreadores (?utm_*, trk, ref...). O Indeed identifica a vaga pelo
+// ?jk=, que é preservado — igual ao queueItem original.
+export function normalizeUrl(raw) {
+  const s = String(raw || '').split('#')[0].trim()
+  if (!s) return ''
+  try {
+    const u = new URL(s)
+    const host = u.hostname.toLowerCase()
+    const path = u.pathname.replace(/\/+$/, '') || '/'
+    if (/indeed\.com/.test(host)) {
+      const jk = u.searchParams.get('jk')
+      return jk ? `https://${host}/viewjob?jk=${jk.toLowerCase()}` : `https://${host}${path}`
+    }
+    return `https://${host}${path}`
+  } catch {
+    return s.toLowerCase().replace(/\/+$/, '')
+  }
+}
+
+// Chave anti-duplicata (plano, §5): URL normalizada + empresa + título.
+export function dedupeKey(item) {
+  return `${normalizeUrl(item?.url || item?.id || '')}|${norm(item?.company || '')}|${norm(item?.title || '')}`
+}
+
+export function migrateQueueItem(item) {
+  const it = { ...item }
+  const old = it.status
+  it.status = LEGACY_STATUS[old] || 'fila'
+  if (old === 'ja' && !it.note) it.note = 'Já enviada antes.'
+  if (old === 'erro' && !it.failure) it.failure = { code: 'falha', message: it.note || 'O envio automático falhou.' }
+  if (it.status === 'nao-enviada' && !it.failure) it.failure = { code: 'falha', message: it.note || 'O envio falhou sem motivo informado pela plataforma.' }
+  return it
+}
+
+// Migra a fila guardada e elimina duplicatas, mantendo o item mais avançado
+// (e mesclando perguntas/respostas das cópias). Devolve { items, removed, changed }.
+export function migrateQueue(list) {
+  const seen = new Map()
+  let removed = 0, changed = false
+  for (const raw of Array.isArray(list) ? list : []) {
+    const it = migrateQueueItem(raw)
+    if (it.status !== raw.status) changed = true
+    const key = dedupeKey(it)
+    const prev = seen.get(key)
+    if (!prev) { seen.set(key, it); continue }
+    removed++; changed = true
+    const winner = (RANK[it.status] ?? 0) >= (RANK[prev.status] ?? 0) ? it : prev
+    const loser = winner === it ? prev : it
+    seen.set(key, {
+      ...winner,
+      questions: winner.questions?.length ? winner.questions : loser.questions || [],
+      answers: { ...(loser.answers || {}), ...(winner.answers || {}) },
+      addedAt: [winner.addedAt, loser.addedAt].filter(Boolean).sort()[0] || winner.addedAt,
+    })
+  }
+  return { items: [...seen.values()], removed, changed }
+}
+
+// Insere itens novos sem duplicar os que já estão na fila (usado pela fila
+// automática, pelo envio diário e pelo Mercado).
+export function upsertQueueItems(prev, items) {
+  const { items: base } = migrateQueue(prev)
+  const keys = new Set(base.map(dedupeKey))
+  const fresh = []
+  for (const raw of items || []) {
+    const it = migrateQueueItem(raw)
+    if (keys.has(dedupeKey(it))) continue
+    keys.add(dedupeKey(it))
+    fresh.push(it)
+  }
+  return [...fresh, ...base]
+}
+
+// Motivo de falha específico — nunca o genérico "a página não respondeu".
+// Recebe o resultado da extensão ({ ok, skipped, needs, error, unknownFormat }).
+export function failureReason(r = {}) {
+  if (r.skipped) return { code: 'pulada', message: r.error || 'Pulada pela regra da fila.' }
+  switch (r.needs) {
+    case 'login':
+      return { code: 'login', message: 'A plataforma pediu login/cadastro. Entre no site e tente de novo.' }
+    case 'verificacao':
+      return { code: 'verificacao', message: r.error || 'A plataforma pediu uma verificação (captcha ou confirmação). Resolva na página da vaga e tente de novo.' }
+    case 'questionario':
+      return r.unknownFormat
+        ? { code: 'questionario-formato', message: 'A vaga tem um questionário num formato que o sistema ainda não preenche: responda na página da vaga.' }
+        : { code: 'questionario', message: 'A vaga tem questionário sem resposta verdadeira no currículo: clique em Responder.' }
+    default:
+      break
+  }
+  const e = String(r.error || '')
+  if (/tempo esgotado|timeout/i.test(e)) return { code: 'tempo-esgotado', message: 'A página demorou demais para responder. Tente de novo mais tarde.' }
+  if (/não respondeu|nao respondeu/i.test(e)) return { code: 'pagina-sem-resposta', message: 'A página da vaga não respondeu ao pedido da extensão. Recarregue a página da vaga e tente de novo.' }
+  if (/login/i.test(e)) return { code: 'login', message: 'A plataforma pediu login/cadastro. Entre no site e tente de novo.' }
+  if (e) return { code: 'falha', message: e }
+  return { code: 'falha', message: 'O envio falhou sem motivo informado pela plataforma.' }
+}
+
+// Confirmação em 1 clique (plano, §4). 'enviada' cria também o registro em
+// Candidaturas (ver appRecord); 'pulada' guarda o motivo; 'voce' pede ajuda.
+export function confirmOutcome(item, outcome, note = '') {
+  const now = new Date().toISOString()
+  if (outcome === 'enviada') return { ...item, status: 'enviada', confirmedAt: now, confirmedMode: 'manual', note: note || 'Confirmada manualmente.' }
+  if (outcome === 'pulada') return { ...item, status: 'pulada', skipReason: note || 'Sem motivo informado.', confirmedAt: now, confirmedMode: 'manual' }
+  if (outcome === 'voce') return { ...item, status: 'voce', note: note || 'Precisa de ajuda — revise as respostas ou a vaga.', confirmedAt: now, confirmedMode: 'manual' }
+  return item
+}
+
+// Registro em Candidaturas (er.apps) gerado pela confirmação manual — é o que
+// alimenta o contador do Painel e o relatório copiável.
+export function appRecord(item) {
+  return {
+    id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now() + Math.random()),
+    platform: item.platform || 'catho',
+    company: cleanText(item.company),
+    role: cleanText(item.title),
+    link: item.url,
+    fit: '',
+    status: 'Enviada',
+    date: new Date().toLocaleDateString('pt-BR'),
+    manual: true,
+  }
+}
+
+export function queueCounts(queue) {
+  const counts = Object.fromEntries(QUEUE_STATUSES.map((s) => [s, 0]))
+  for (const q of queue || []) {
+    const key = QUEUE_LABEL[q.status] ? q.status : 'fila'
+    counts[key] += 1
+  }
+  return counts
+}
+
+export function paginate(list, page, size) {
+  const total = list.length
+  const pages = Math.max(1, Math.ceil(total / size))
+  const p = Math.min(Math.max(1, page), pages)
+  return { pageItems: list.slice((p - 1) * size, p * size), page: p, pages, total }
+}
+
+// Uso do dia por plataforma (tela de uso/cotas). Conta candidaturas únicas
+// do dia — por link — entre as confirmadas na fila e as registradas, e compara
+// com os limites diários já configurados (Configurações). Sem extensão o envio
+// é manual, então o uso conta as confirmações; Gupy/Sólides estão "em breve".
+export function usageToday({ queue = [], apps = [], prefs = {}, now = new Date() } = {}) {
+  const today = now.toLocaleDateString('pt-BR')
+  const cfg = autoCfg(prefs)
+  const sentLinks = new Set()
+  for (const a of apps) if (a?.status === 'Enviada' && a.date === today && a.link) sentLinks.add(normalizeUrl(a.link))
+  for (const q of queue) {
+    if (q?.status !== 'enviada' || !q.confirmedAt) continue
+    try { if (new Date(q.confirmedAt).toLocaleDateString('pt-BR') === today) sentLinks.add(normalizeUrl(q.url)) } catch { /* data inválida */ }
+  }
+  const rows = AUTO_PLATFORMS.map((p) => {
+    const c = cfg.platforms[p.id] || { on: false, limit: p.limit }
+    const used = [...sentLinks].filter((u) => {
+      const q = queue.find((x) => normalizeUrl(x.url) === u)
+      const a = apps.find((x) => normalizeUrl(x.link) === u)
+      return (q?.platform || a?.platform) === p.id
+    }).length
+    return { id: p.id, name: p.name, ready: p.ready, on: !!c.on && cfg.enabled, used, limit: Number(c.limit) || 0 }
+  })
+  return { today, rows }
+}
+
+// "Aprender resposta" (plano, §4): valida uma resposta editada/colada antes de
+// guardá-la no banco de respostas. Documentos e dados pessoais nunca entram.
+const ID_DOC_Q = /\b(cpf|rg|cnh|passaporte|pis|ctps|documento de identidade|data de nascimento)\b/i
+export function qaKey(label) {
+  return norm(label).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+export function learnAnswer(question, answer) {
+  const q = cleanText(question)
+  const a = cleanText(answer)
+  if (!q || !a) return { ok: false, error: 'Resposta vazia.' }
+  if (ID_DOC_Q.test(q)) return { ok: false, error: 'Dado pessoal: não é guardado no banco de respostas.' }
+  return { ok: true, key: qaKey(q), question: q, answer: a }
+}

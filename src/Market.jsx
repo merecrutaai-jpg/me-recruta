@@ -6,6 +6,7 @@ import { sameTitle } from './cathoPlan'
 import { exclusionList, excludedBy } from './exclusions'
 import { acceptedModes, allModes, modeLabel } from './workModes'
 import { QUEUE_KEY, queueItem } from './ApplyQueue'
+import { dedupeKey } from './queue'
 import InstallExtension from './InstallExtension'
 import { cleanText } from './text'
 
@@ -68,7 +69,10 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
   const excluded = exclusionList(prefs, resume).all
   const modes = acceptedModes(prefs)
   const [queue, setQueue] = useStored(QUEUE_KEY, [])
-  const enqueue = (j) => setQueue((q) => (q.some((x) => x.id === queueItem(j).id) ? q : [queueItem({ ...j, title: j.name, modes: allModes(modes) ? [] : modes }), ...q]))
+  const enqueue = (j) => setQueue((q) => {
+    const it = queueItem({ ...j, title: j.name, modes: allModes(modes) ? [] : modes })
+    return q.some((x) => dedupeKey(x) === dedupeKey(it)) ? q : [it, ...q]
+  })
 
   const suggest = async () => {
     setErr(''); setBusy('Lendo seu currículo e sugerindo cargos…')
@@ -266,7 +270,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                                 {(r.d?.recent || []).map((j) => (
                                   <li key={j.url} className={excludedBy(j.company, excluded) ? 'opacity-50' : ''}><a href={j.url} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{cleanText(j.name)}</a>
                                     {excludedBy(j.company, excluded) && <span className="ml-1 rounded bg-slate-200 px-1 text-xs text-slate-600">não candidatar: {excludedBy(j.company, excluded)}</span>}
-                                    {!excludedBy(j.company, excluded) && j.source === 'Catho' && (queue.some((x) => x.id === queueItem(j).id)
+                                    {!excludedBy(j.company, excluded) && j.source === 'Catho' && (queue.some((x) => dedupeKey(x) === dedupeKey(queueItem({ ...j, title: j.name })))
                                       ? <span className="ml-1 text-xs text-emerald-700">na fila</span>
                                       : <button onClick={() => enqueue(j)} className="ml-1 rounded border border-slate-300 px-1.5 text-xs text-slate-700 hover:bg-slate-100">Candidatar</button>)}
                                     <span className="text-xs text-slate-400"> · {j.source}{j.company ? ` · ${cleanText(j.company)}` : ' · empresa não informada na vaga'}{j.place ? ` · ${j.place}` : ''}{j.salaryText ? ` · ${j.salaryText}` : ''}</span></li>

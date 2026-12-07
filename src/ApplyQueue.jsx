@@ -1,34 +1,52 @@
-import { useEffect, useState } from 'react'
-import { useStored } from './supabase'
+import { useEffect, useMemo, useState } from 'react'
+import { supabase, useStored } from './supabase'
 import { cleanText } from './text'
 import { exclusionList, excludedBy } from './exclusions'
 import { acceptedModes, modeLabel } from './workModes'
 import AnswerPanel from './AnswerPanel'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
+import { PLATFORMS } from './platforms'
+import UsagePanel from './Usage'
+import {
+  QUEUE_STATUSES, QUEUE_LABEL, QUEUE_TONE,
+  normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
+  confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
+} from './queue'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
 // modalidade, clica em "Quero me candidatar", recusa ofertas pagas e para em questionário/login.
+// Fase 2 — Fila única: os mesmos estados servem ao modo manual e ao modo com extensão;
+// a confirmação manual em 1 clique alimenta Candidaturas e o Painel.
 export const QUEUE_KEY = 'er.applyQueue'
+const PAGE_SIZE = 10
 const AUTO = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/(viewjob|rc\/clk)\?/ }
-const LABEL = { fila: 'Na fila', enviada: 'Enviada', ja: 'Já enviada antes', pulada: 'Pulada', voce: 'Precisa de você', erro: 'Não enviada' }
-const TONE = { fila: 'bg-slate-100 text-slate-700', enviada: 'bg-emerald-100 text-emerald-800', ja: 'bg-emerald-50 text-emerald-700', pulada: 'bg-slate-100 text-slate-500', voce: 'bg-amber-100 text-amber-800', erro: 'bg-red-100 text-red-700' }
 
 export function queueItem({ url, title, company, modes, platform }) {
-  const raw = String(url || '').split('#')[0]
-  // Indeed identifica a vaga pelo ?jk=; nos outros sites o link limpo basta.
-  const jk = /indeed\.com/.test(raw) && (raw.match(/[?&]jk=([a-z0-9]+)/i) || [])[1]
-  const u = jk ? `https://br.indeed.com/viewjob?jk=${jk}` : raw.split('?')[0]
+  const u = normalizeUrl(url)
   const plat = platform || (/catho\.com\.br/.test(u) ? 'catho' : /gupy\.io/.test(u) ? 'gupy' : /linkedin\.com/.test(u) ? 'linkedin' : /indeed\.com/.test(u) ? 'indeed' : /solides/.test(u) ? 'solides' : 'outra')
   return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString() }
 }
 
-export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume }) {
-  const [queue, setQueue] = useStored(QUEUE_KEY, [])
+export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume, onEditBankAnswer }) {
+  const [queueRaw, setQueue] = useStored(QUEUE_KEY, [])
+  // Migra estados antigos e elimina duplicatas guardadas (uma única vez por mudança).
+  const migrated = useMemo(() => migrateQueue(queueRaw), [queueRaw])
+  const queue = migrated.items
+  useEffect(() => {
+    if (migrated.changed || migrated.removed > 0) setQueue(migrated.items)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [migrated.changed, migrated.removed])
   const [link, setLink] = useState('')
   const [err, setErr] = useState('')
   const [confirm, setConfirm] = useState(null) // itens aguardando o "pode enviar"
   const [answering, setAnswering] = useState(null)
   const [cvBusy, setCvBusy] = useState('')
+  const [statusFilter, setStatusFilter] = useState('todos')
+  const [platformFilter, setPlatformFilter] = useState('todas')
+  const [page, setPage] = useState(1)
+  const [skipFor, setSkipFor] = useState(null)
+  const [skipReason, setSkipReason] = useState('')
+  const [learnedMsg, setLearnedMsg] = useState('')
 
   // Currículo desta vaga: texto da vaga (lido pela extensão) + currículo base → PDF (sem texto novo).
   const makeCv = async (q, open = true) => {
@@ -39,7 +57,9 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const { jobPdf } = await import('./cvPdf')
       const f = jobPdf(resume, jt.text, q.title)
       await ext.setJobCv(q.url, { name: f.name, type: f.type, dataUrl: f.dataUrl })
-      setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, cvHighlights: f.highlights, cvAt: new Date().toISOString() } : y)))
+      // Currículo desta vaga gerado = kit pronto (Fase 2; o kit completo com PDF
+      // e respostas é Fase 1 — aqui o estado marca o que já existe).
+      setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, cvHighlights: f.highlights, cvAt: new Date().toISOString(), status: y.status === 'fila' ? 'kit' : y.status } : y)))
       if (open) { const w = window.open(); if (w) w.document.write(`<title>${f.name}</title><iframe src="${f.dataUrl}" style="border:0;position:fixed;inset:0;width:100%;height:100%"></iframe>`) }
     } catch (e) { setErr(e.message) }
     setCvBusy('')
@@ -58,17 +78,20 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   useEffect(() => {
     if (!job?.results?.length) return
     setQueue((q0) => {
-      // Vagas enviadas pelo agendamento que ainda não estão na fila entram nela.
-      const extra = job.results.filter((r) => !q0.some((x) => x.id === r.id)).map((r) => ({ ...queueItem({ url: r.url, title: r.title, company: r.company, platform: r.platform }), id: r.id, auto: true }))
-      return [...extra, ...q0]
+      // Vagas enviadas pelo agendamento que ainda não estão na fila entram nela
+      // (sem duplicar: mesma URL normalizada + empresa + título).
+      const extra = job.results.filter((r) => !q0.some((x) => dedupeKey(x) === dedupeKey(r))).map((r) => ({ ...queueItem({ url: r.url, title: r.title, company: r.company, platform: r.platform }), id: normalizeUrl(r.url), auto: true }))
+      return upsertQueueItems(q0, extra)
     })
     setQueue((q) => q.map((it) => {
       const r = job.results.find((x) => x.id === it.id)
       if (!r || it.resultAt === r.at) return it
-      const status = r.ok ? (r.already ? 'ja' : 'enviada') : r.skipped ? 'pulada' : r.needs ? 'voce' : 'erro'
+      // Estados únicos da Fase 2 + motivo de falha específico (nunca genérico).
+      const fail = failureReason(r)
+      const status = r.ok ? 'enviada' : r.skipped ? 'pulada' : r.needs ? 'voce' : 'nao-enviada'
       const ai = (r.autoAnswers || []).filter((a) => a.resposta).map((a) => `${a.label} → ${a.resposta}`).join(' · ')
-      const note = r.ok ? `${r.evidence || ''}${ai ? ` · respostas da IA: ${ai}` : r.answered ? ' (com as suas respostas ao questionário)' : ''}` : r.needs === 'verificacao' ? r.error : r.error && r.needs ? r.error : r.needs === 'questionario' ? (r.unknownFormat ? 'A vaga tem um questionário num formato que o sistema ainda não preenche: responda na página da vaga.' : 'A vaga tem questionário: clique em Responder.') : r.needs === 'login' ? 'A plataforma pediu login/cadastro.' : r.error
-      return { ...it, status, note, questions: r.questions?.length ? r.questions : it.questions || [], unknownFormat: !!r.unknownFormat, resultAt: r.at }
+      const note = r.ok ? `${r.evidence || ''}${ai ? ` · respostas da IA: ${ai}` : r.answered ? ' (com as suas respostas ao questionário)' : ''}${r.already ? ' (já enviada antes)' : ''}` : fail.message
+      return { ...it, status, note, failure: r.ok ? undefined : fail, questions: r.questions?.length ? r.questions : it.questions || [], unknownFormat: !!r.unknownFormat, resultAt: r.at }
     }))
     const ok = job.results.filter((r) => r.ok && !r.already)
     if (ok.length) {
@@ -89,7 +112,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       setDaily(d)
       const items = d?.found?.items || []
       if (items.length) {
-        setQueue((q) => [...items.filter((i) => !q.some((x) => x.id === i.id)).map((i) => ({ ...queueItem(i), id: i.id, auto: true, note: 'Encontrada pelo envio diário' })), ...q])
+        setQueue((q) => upsertQueueItems(q, items.map((i) => ({ ...queueItem(i), id: normalizeUrl(i.id || i.url), auto: true, note: 'Encontrada pelo envio diário' }))))
         ext.clearAutoFound()
       }
     })
@@ -102,15 +125,57 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     setErr('')
     const it = queueItem({ url: link.trim() })
     if (!/^https:\/\//.test(it.url)) return setErr('Cole o link da vaga.')
-    if (queue.some((q) => q.id === it.id)) return setErr('Essa vaga já está na fila.')
+    if (queue.some((q) => dedupeKey(q) === dedupeKey(it))) return setErr('Essa vaga já está na fila.')
     setQueue((q) => [it, ...q]); setLink('')
   }
-  const pending = queue.filter((q) => q.status === 'fila' && AUTO[q.platform])
-  const retryable = queue.filter((q) => (q.status === 'erro' || q.status === 'voce') && AUTO[q.platform] && !q.unknownFormat)
+  const pending = queue.filter((q) => (q.status === 'fila' || q.status === 'kit') && AUTO[q.platform])
+  const retryable = queue.filter((q) => (q.status === 'nao-enviada' || q.status === 'voce') && AUTO[q.platform] && !q.unknownFormat)
+
+  // Confirmação em 1 clique (Fase 2): alimenta a fila e Candidaturas ao mesmo
+  // tempo — a confirmação manual cria o registro que aparece no Painel e no
+  // relatório copiável.
+  const confirmManual = (q, outcome, note = '') => {
+    const updated = confirmOutcome(q, outcome, note)
+    setQueue((x) => x.map((y) => (y.id === q.id ? updated : y)))
+    if (outcome === 'enviada') {
+      const rec = appRecord(updated)
+      setApps((a) => (a.some((x) => x.link === rec.link) ? a.map((x) => (x.link === rec.link ? { ...x, status: 'Enviada', date: rec.date } : x)) : [rec, ...a]))
+    }
+    setSkipFor(null); setSkipReason('')
+  }
+  const markOpened = (q) => {
+    if (q.status === 'fila' || q.status === 'kit') {
+      setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'aberta', openedAt: new Date().toISOString() } : y)))
+    }
+  }
+  // "Aprender resposta": salva as respostas do item no banco, sem reabrir a
+  // edição em outra tela. Valida no servidor (POST /api/qa/learn) e grava
+  // no banco local mesmo se a rede falhar.
+  const learnFromItem = async (q) => {
+    setLearnedMsg('')
+    const entries = Object.entries(q.answers || {}).filter(([, v]) => String(v || '').trim())
+    if (!entries.length) { setLearnedMsg('Nenhuma resposta para salvar neste item.'); return }
+    const { data } = await supabase.auth.getSession().catch(() => ({ data: null }))
+    const token = data?.session?.access_token || ''
+    let saved = 0, skipped = 0
+    const learned = {}
+    for (const [qid, text] of entries) {
+      const label = q.questions?.find((x) => String(x.id) === String(qid))?.label || qid
+      const res = learnAnswer(label, text)
+      if (!res.ok) { skipped++; continue }
+      learned[res.key] = res.answer
+      saved++
+      if (token) {
+        fetch('/api/qa/learn', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ question: res.question, answer: res.answer }) }).catch(() => {})
+      }
+    }
+    if (saved) setPrefs((p) => ({ ...p, answerBank: { ...(p.answerBank || {}), ...learned } }))
+    setLearnedMsg(saved ? `${saved} resposta(s) salva(s) no banco de respostas.${skipped ? ` ${skipped} ignorada(s) (dado pessoal ou vazia).` : ''}` : 'Nenhuma resposta pôde ser salva (dado pessoal ou vazia).')
+  }
   const start = async (items) => {
     setConfirm(null)
     const blocked = items.filter((i) => excludedBy(i.company, excluded))
-    if (blocked.length) setQueue((q) => q.map((x) => (blocked.some((b) => b.id === x.id) ? { ...x, status: 'pulada', note: `não candidatar: ${excludedBy(x.company, excluded)}` } : x)))
+    if (blocked.length) setQueue((q) => q.map((x) => (blocked.some((b) => b.id === x.id) ? { ...x, status: 'pulada', skipReason: `não candidatar: ${excludedBy(x.company, excluded)}`, note: `não candidatar: ${excludedBy(x.company, excluded)}` } : x)))
     const go = items.filter((i) => !blocked.includes(i))
     if (!go.length) return
     const r = await ext.applyJobs(go)
@@ -153,35 +218,102 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       {err && <p className="text-sm text-red-700">{err}</p>}
       {job?.running && job.current && <p className="text-sm text-sky-700">Agora: {job.current}</p>}
       {!job?.running && job?.stopped && job?.pending?.length > 0 && <p className="text-sm text-slate-600">Envio parado com {job.pending.length} vaga(s) sem tentar: elas continuam na fila.</p>}
-      {queue.length > 0 && (
-        <ul className="divide-y divide-slate-100 text-sm">
-          {queue.map((q) => (
-            <li key={q.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span className="min-w-0 flex-1">
-                <a href={q.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 hover:underline">{cleanText(q.title)}</a>
-                {q.company ? <span className="text-slate-500"> · {cleanText(q.company)}</span> : <span className="text-slate-400"> · empresa não informada na vaga</span>}
-                {!AUTO[q.platform] && <span className="ml-1 text-xs text-slate-400">(candidatura automática ainda não disponível nesta plataforma)</span>}
-                {q.note && <span className="block text-xs text-slate-500">{q.note}</span>}
-                {q.cvHighlights && <span className="block text-xs text-sky-700">Currículo desta vaga destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
-                {q.questions?.length > 0 && q.status === 'voce' && <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => cleanText(typeof x === 'string' ? x : x.label)).join(' · ')}</span>}
-              </span>
-              <span className="flex items-center gap-2">
-                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${TONE[q.status]}`}>{LABEL[q.status]}</span>
-                <button onClick={() => makeCv(q)} disabled={!ext.installed || cvBusy === q.id} title={!ext.installed ? 'O currículo desta vaga precisa da extensão para ler a vaga. Sem ela, use o PDF do currículo base na aba “Currículo base”.' : 'PDF com o seu currículo base, competências que a vaga cita primeiro'} className="rounded border border-slate-300 px-2 py-0.5 text-xs disabled:opacity-50">{cvBusy === q.id ? 'Gerando…' : 'Currículo desta vaga'}</button>
-                {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button onClick={() => setAnswering(q)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Responder</button>}
-                {q.status !== 'fila' && q.status !== 'enviada' && q.status !== 'ja' && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
-                <button onClick={() => setQueue((x) => x.filter((y) => y.id !== q.id))} className="text-xs text-slate-400 hover:text-red-600">Tirar</button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <UsagePanel queue={queue} apps={apps} prefs={prefs} />
+      {(() => {
+        const counts = queueCounts(queue)
+        const filtered = queue.filter((q) => (statusFilter === 'todos' || q.status === statusFilter) && (platformFilter === 'todas' || q.platform === platformFilter))
+        const { pageItems, page: cur, pages, total } = paginate(filtered, page, PAGE_SIZE)
+        return (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-slate-500">Filtrar:</span>
+              {['todos', ...QUEUE_STATUSES].map((f) => (
+                <button key={f} onClick={() => { setStatusFilter(f); setPage(1) }}
+                  className={`rounded-full px-3 py-1 ${statusFilter === f ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white'}`}>
+                  {f === 'todos' ? `Todas (${queue.length})` : `${QUEUE_LABEL[f]} (${counts[f] || 0})`}
+                </button>
+              ))}
+              <select value={platformFilter} onChange={(e) => { setPlatformFilter(e.target.value); setPage(1) }} className="rounded-full border border-slate-200 bg-white px-3 py-1" aria-label="Filtrar por plataforma">
+                <option value="todas">Todas as plataformas</option>
+                {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
+            {learnedMsg && <p className="text-sm text-emerald-700">{learnedMsg}</p>}
+            {queue.length > 0 && (
+              <>
+                <ul className="divide-y divide-slate-100 text-sm">
+                  {pageItems.map((q) => (
+                    <li key={q.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <span className="min-w-0 flex-1">
+                        <a href={q.url} target="_blank" rel="noreferrer" onClick={() => markOpened(q)} className="font-medium text-sky-700 hover:underline">{cleanText(q.title)}</a>
+                        {q.company ? <span className="text-slate-500"> · {cleanText(q.company)}</span> : <span className="text-slate-400"> · empresa não informada na vaga</span>}
+                        {!AUTO[q.platform] && <span className="ml-1 text-xs text-slate-400">(candidatura automática ainda não disponível nesta plataforma)</span>}
+                        {q.failure && <span className="block text-xs text-red-700">{q.failure.message}</span>}
+                        {q.note && !q.failure && <span className="block text-xs text-slate-500">{q.note}</span>}
+                        {q.status === 'pulada' && q.skipReason && <span className="block text-xs text-slate-500">Motivo: {q.skipReason}</span>}
+                        {q.confirmedAt && q.status === 'enviada' && <span className="block text-xs text-slate-500">Confirmada em {new Date(q.confirmedAt).toLocaleDateString('pt-BR')}{q.confirmedMode === 'manual' ? ' (manual)' : ' (automática)'}</span>}
+                        {q.cvHighlights && <span className="block text-xs text-sky-700">Currículo desta vaga destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
+                        {q.questions?.length > 0 && q.status === 'voce' && (
+                          <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => cleanText(typeof x === 'string' ? x : x.label)).join(' · ')}
+                            {typeof q.questions[0] === 'object' && onEditBankAnswer && <button onClick={() => onEditBankAnswer(q.questions[0].label)} className="ml-2 underline">Editar resposta no banco</button>}
+                          </span>
+                        )}
+                        {skipFor === q.id && (
+                          <span className="mt-1 flex flex-wrap items-center gap-2">
+                            <input value={skipReason} onChange={(e) => setSkipReason(e.target.value)} placeholder="Motivo (ex.: fora da faixa salarial)" className="w-64 rounded border border-slate-300 px-2 py-1 text-xs outline-none focus:border-slate-900" />
+                            <button onClick={() => confirmManual(q, 'pulada', skipReason.trim())} className="rounded border border-slate-300 px-2 py-1 text-xs">Confirmar pulo</button>
+                            <button onClick={() => { setSkipFor(null); setSkipReason('') }} className="text-xs text-slate-400">Cancelar</button>
+                          </span>
+                        )}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${QUEUE_TONE[q.status] || QUEUE_TONE.fila}`}>{QUEUE_LABEL[q.status] || q.status}</span>
+                        <button onClick={() => makeCv(q)} disabled={!ext.installed || cvBusy === q.id} title={!ext.installed ? 'O currículo desta vaga precisa da extensão para ler a vaga. Sem ela, use o PDF do currículo base na aba “Currículo base”.' : 'PDF com o seu currículo base, competências que a vaga cita primeiro'} className="rounded border border-slate-300 px-2 py-0.5 text-xs disabled:opacity-50">{cvBusy === q.id ? 'Gerando…' : 'Currículo desta vaga'}</button>
+                        {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button onClick={() => setAnswering(q)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Responder</button>}
+                        {q.answers && Object.values(q.answers).some((v) => String(v || '').trim()) && (
+                          <button onClick={() => learnFromItem(q)} title="Salvar as respostas deste item no banco de respostas, sem abrir outra tela" className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">Salvar respostas no banco</button>
+                        )}
+                        {q.status !== 'enviada' && (
+                          <>
+                            <button onClick={() => confirmManual(q, 'enviada')} title="Confirmar em 1 clique: registra a candidatura em Candidaturas e no Painel" className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">Marquei como enviada</button>
+                            <button onClick={() => { setSkipFor(q.id); setSkipReason('') }} className="rounded border border-slate-300 px-2 py-0.5 text-xs">Pulei</button>
+                            <button onClick={() => confirmManual(q, 'voce', 'Precisa de ajuda — revise as respostas ou a vaga.')} className="rounded border border-amber-300 px-2 py-0.5 text-xs text-amber-800">Precisa de ajuda</button>
+                          </>
+                        )}
+                        {q.status !== 'fila' && q.status !== 'kit' && q.status !== 'enviada' && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '', failure: undefined, skipReason: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
+                        <button onClick={() => setQueue((x) => x.filter((y) => y.id !== q.id))} className="text-xs text-slate-400 hover:text-red-600">Tirar</button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {total > PAGE_SIZE && (
+                  <div className="flex items-center justify-between pt-2 text-sm text-slate-500">
+                    <span>Mostrando {pageItems.length} de {total} vaga(s) · página {cur} de {pages}</span>
+                    <span className="flex gap-2">
+                      <button disabled={cur <= 1} onClick={() => setPage(cur - 1)} className="rounded border border-slate-300 px-3 py-1 disabled:opacity-50">← Anterior</button>
+                      <button disabled={cur >= pages} onClick={() => setPage(cur + 1)} className="rounded border border-slate-300 px-3 py-1 disabled:opacity-50">Próxima →</button>
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+            {queue.length === 0 && <p className="text-sm text-slate-400">A fila está vazia. Cole um link de vaga acima ou adicione vagas pela tela Mercado.</p>}
+            {queue.length > 0 && filtered.length === 0 && <p className="text-sm text-slate-400">Nenhuma vaga neste filtro.</p>}
+          </>
+        )
+      })()}
 
       {answering && (
         <AnswerPanel item={answering} prefs={prefs} setPrefs={setPrefs} resume={resume} onClose={() => setAnswering(null)}
           onSend={(answers) => {
             const it = { ...answering, answers, status: 'fila', note: 'Respostas prontas: enviando…' }
             setQueue((x) => x.map((y) => (y.id === it.id ? it : y))); setAnswering(null)
+            // Sem extensão não há envio automático: as respostas ficam prontas
+            // no item (e no banco, se marcado) para candidatar manualmente.
+            if (!ext.installed) {
+              setQueue((x) => x.map((y) => (y.id === it.id ? { ...it, status: 'kit', note: 'Respostas prontas — abra a vaga e candidate-se manualmente.' } : y)))
+              return
+            }
             start([it])
           }} />
       )}
