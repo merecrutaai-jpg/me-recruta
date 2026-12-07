@@ -61,7 +61,7 @@ export async function onRequestPost({ request }) {
   const alreadyThere = Array.isArray(existing.data) && existing.data.length > 0
 
   // Upsert da vaga (a chave única impede duplicata) + item na fila.
-  const upsert = await sbRest(request, 'jobs?on_conflict=user_id,source_url_normalized&return=representation', {
+  const upsert = await sbRest(request, 'jobs?on_conflict=user_id,source_url_normalized', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
     body: {
@@ -75,7 +75,7 @@ export async function onRequestPost({ request }) {
     return json({ error: 'nao_salvei_a_vaga', message: 'Não consegui salvar a vaga agora. Tente de novo em instantes.' }, 502)
   }
   const saved = upsert.data[0]
-  const q = await sbRest(request, 'queue_items?on_conflict=user_id,job_id&return=representation', {
+  const q = await sbRest(request, 'queue_items?on_conflict=user_id,job_id', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
     body: { user_id: user.id, job_id: saved.id, status: 'fila' },

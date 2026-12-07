@@ -29,7 +29,7 @@ export async function onRequestPost({ request, params }) {
     patch.failure_message = String(body.failure_message || 'O envio falhou sem motivo informado pela plataforma.').slice(0, 500)
   }
   if (status === 'voce' && body.note) patch.skip_reason = String(body.note).slice(0, 300)
-  const res = await sbRest(request, `queue_items?job_id=eq.${jobId}&user_id=eq.${user.id}&return=representation`, {
+  const res = await sbRest(request, `queue_items?job_id=eq.${jobId}&user_id=eq.${user.id}`, {
     method: 'PATCH', headers: { Prefer: 'return=representation' }, body: patch,
   })
   if (tableMissing(res)) return json({ error: 'tabelas_nao_aplicadas' }, 503)

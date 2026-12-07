@@ -151,6 +151,9 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     // Fase 1: o servidor importa (extrai metadados públicos, deduplica, calcula
     // aderência). Sem as tabelas, cai no fluxo local — a vaga entra na fila
     // do navegador do mesmo jeito, sem extensão.
+    // Falha do servidor guardada para a mensagem: sem ela, o ramo de texto
+    // colado abaixo só conseguiria mostrar um erro genérico.
+    let serverErr = null
     if (importMode === 'link') {
       const r = await importJob({ url: link })
       if (r.ok) {
@@ -162,6 +165,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         return
       }
       if (r.error !== 'tabelas_nao_aplicadas' && r.error !== 'sem_rede' && r.error !== 'login_necessario') { setErr(r.message || 'Não consegui importar este link. Cole o texto da vaga abaixo.'); return }
+      serverErr = r
       // tabelas não aplicadas / sem rede / sem sessão: fluxo local.
     } else {
       if (rawText.trim().length < 80) { setErr('Cole o texto completo da vaga (título, empresa e descrição).'); return }
@@ -174,12 +178,13 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         setImportMsg(`Vaga adicionada a partir do texto — aderência ${r.match_score ?? 'não calculada'}%. Toque em “Preparar fila” para gerar o kit.`)
         return
       }
+      serverErr = r
     }
     if (importMode === 'text') {
       // Texto colado sem servidor: sem hash não dá para deduplicar nem
-      // guardar a vaga — avisa e pede para tentar de novo, em vez de
-      // criar uma vaga sem identidade na fila.
-      setErr('Não consegui importar o texto agora (servidor indisponível). Tente de novo em instantes.')
+      // guardar a vaga — mostra o erro real do servidor (mensagem ou código),
+      // em vez de um genérico, para a próxima falha ser diagnosticável na tela.
+      setErr(serverErr?.message || (serverErr?.error === 'sem_rede' ? 'Sem conexão com o servidor. Verifique a internet e tente de novo em instantes.' : serverErr?.error) || 'Não consegui importar o texto agora (servidor indisponível). Tente de novo em instantes.')
       return
     }
     const it = queueItem({ url: link.trim() })
@@ -220,7 +225,16 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
 
   const openKit = async (q) => {
     setKitItem(q); setKitData(null); setKitError(''); setKitLoading(true)
-    const r = await getKit(q.id)
+    // q.id é o id local (URL normalizada, ou '' para texto colado) — o id
+    // da vaga no servidor é q.queueId (jobs.id). Sem queueId a vaga só
+    // existe na fila local: não há kit no servidor para abrir, então cai
+    // no fallback local sem chamar a API (que devolveria 404).
+    if (!q.queueId) {
+      setKitLoading(false)
+      setKitError('Esta vaga ainda não está no servidor. Use “Baixar PDF do kit” abaixo para gerar o kit no navegador.')
+      return
+    }
+    const r = await getKit(q.queueId)
     setKitLoading(false)
     if (r.ok) {
       setKitData({ match_score: r.kit?.match_score, answers: r.kit?.answers || [], checklist: r.kit?.checklist || {}, pdf_url: r.pdf_url, pdf_missing: r.pdf_missing })

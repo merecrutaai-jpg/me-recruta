@@ -46,7 +46,7 @@ export async function onRequestPost({ request, env }) {
       results.push({ job_id: job.id, status: 'falhou', error: `Já tentei ${MAX_ATTEMPTS} vezes sem sucesso (${prev.error || 'erro'}). Edite o currículo ou a vaga e tente de novo.` })
       continue
     }
-    const aiRow = await sbRest(request, 'ai_jobs?return=representation', {
+    const aiRow = await sbRest(request, 'ai_jobs', {
       method: 'POST', headers: { Prefer: 'return=representation' },
       body: { user_id: user.id, job_id: job.id, type: 'kit', payload_hash: payloadHash, status: 'processando', attempts: (prev?.attempts || 0) + 1 },
     })
