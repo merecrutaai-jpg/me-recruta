@@ -3,17 +3,29 @@
 // e a comparação com o currículo é feita aqui, sem IA.
 import { json, norm, clip, requireUser, runJson } from '../../lib/ai.js'
 
-function prompt(sections) {
-  const part = (k, label) => sections[k] ? `### ${label}\n${clip(sections[k], 6000)}\n` : ''
-  return `Organize em JSON o perfil profissional abaixo, copiando os textos EXATAMENTE como estão (sem traduzir, resumir ou inventar).
-- "experiencias": cargo, empresa, inicio e fim como escritos (ex.: "out. de 2026", "jan. de 2020"), atual (true se "o momento"/"atual"), local, descricao (texto da experiência, se houver; inclua a linha de competências).
-- "formacoes": curso (com o grau, ex.: "Bacharelado, Computer Software Engineering"), instituicao, inicio, fim.
-- "cursos": certificações e cursos: nome, instituicao, data.
-- "idiomas": idioma, nivel.
-Ignore textos de navegação, anúncios e sugestões de outras pessoas.
+const ask = (what, shape, text) => `Liste em JSON ${what} do texto abaixo, copiando os textos EXATAMENTE como estão (sem traduzir nem inventar). Ignore navegação, anúncios e sugestões de outras pessoas.
 
-${part('experience', 'EXPERIÊNCIA')}${part('education', 'FORMAÇÃO')}${part('certifications', 'LICENÇAS E CERTIFICADOS')}${part('courses', 'CURSOS')}${part('languages', 'IDIOMAS')}
-Responda só JSON: {"experiencias":[{"cargo":"","empresa":"","inicio":"","fim":"","atual":false,"local":"","descricao":""}],"formacoes":[{"curso":"","instituicao":"","inicio":"","fim":""}],"cursos":[{"nome":"","instituicao":"","data":""}],"idiomas":[{"idioma":"","nivel":""}]}`
+"""${clip(text, 7000)}"""
+
+Responda só JSON: ${shape}`
+const PROMPTS = {
+  experience: (t) => ask('as experiências profissionais (cargo, empresa sem "· Tempo integral", inicio e fim como escritos, atual=true se "o momento"/"atual", local)', '{"experiencias":[{"cargo":"","empresa":"","inicio":"","fim":"","atual":false,"local":""}]}', t),
+  education: (t) => ask('as formações (curso com o grau, ex.: "Bacharelado, Computer Software Engineering"; instituicao; inicio; fim) e os idiomas (idioma, nivel)', '{"formacoes":[{"curso":"","instituicao":"","inicio":"","fim":""}],"idiomas":[{"idioma":"","nivel":""}]}', t),
+  certifications: (t) => ask('as certificações e cursos (nome, instituicao, data)', '{"cursos":[{"nome":"","instituicao":"","data":""}]}', t),
+}
+
+// Descrição da experiência recortada do próprio texto da plataforma (sem IA): linhas entre o
+// cabeçalho desta experiência e o cargo da próxima, sem as linhas de empresa, datas e local.
+export function descriptionFrom(text, exps, idx) {
+  const lines = String(text || '').split('\n').map((l) => l.trim())
+  const find = (cargo, from = 0) => lines.findIndex((l, i) => i >= from && norm(l) === norm(cargo))
+  const start = find(exps[idx].cargo)
+  if (start < 0) return ''
+  let end = lines.length
+  for (let k = idx + 1; k < exps.length; k++) { const e = find(exps[k].cargo, start + 1); if (e > 0) { end = e; break } }
+  const skip = (l) => !l || l.length < 25 || norm(l).includes(norm(exps[idx].empresa)) || /\b(19|20)\d{2}\b/.test(l) && /[-–]/.test(l) && l.length < 60
+    || norm(l) === norm(exps[idx].local) || /e mais \d+ compet/i.test(l) || /^o momento$/i.test(l)
+  return lines.slice(start + 1, end).filter((l) => !skip(l)).join('\n').slice(0, 2000)
 }
 
 const MONTHS = { jan: '01', fev: '02', mar: '03', abr: '04', mai: '05', jun: '06', jul: '07', ago: '08', set: '09', out: '10', nov: '11', dez: '12', feb: '02', apr: '04', may: '05', aug: '08', sep: '09', oct: '10', dec: '12' }
@@ -111,9 +123,23 @@ export async function onRequestPost({ request, env }) {
   const sections = Object.fromEntries(['experience', 'education', 'certifications', 'courses', 'languages'].map((k) => [k, String(body.sections?.[k] || '')]))
   const platformText = Object.values(sections).join('\n')
   if (!platformText.trim()) return json({ error: 'perfil_vazio' }, 400)
+  const certText = [sections.certifications, sections.courses].filter(Boolean).join('\n\n')
+  const eduText = [sections.education, sections.languages].filter(Boolean).join('\n\n')
   try {
-    const { model, data } = await runJson(env.AI, prompt(sections), { maxTokens: 4000, perModelMs: 60000, totalMs: 90000 })
-    return json({ model, items: compare(resume, platformText, data) })
+    const jobs = [
+      sections.experience.trim() ? runJson(env.AI, PROMPTS.experience(sections.experience), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
+      eduText.trim() ? runJson(env.AI, PROMPTS.education(eduText), { maxTokens: 1200, perModelMs: 45000, totalMs: 80000 }) : null,
+      certText.trim() ? runJson(env.AI, PROMPTS.certifications(certText), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
+    ]
+    const outs = await Promise.allSettled(jobs.map((j) => j || Promise.resolve(null)))
+    if (!outs.some((o) => o.status === 'fulfilled' && o.value)) throw outs.find((o) => o.status === 'rejected')?.reason || new Error('sem resposta')
+    const val = (i) => (outs[i].status === 'fulfilled' && outs[i].value?.data) || {}
+    const exps = (val(0).experiencias || []).filter((e) => e?.cargo && e?.empresa)
+    exps.forEach((e, i) => { e.descricao = descriptionFrom(sections.experience, exps, i) })
+    const data = { experiencias: exps, formacoes: val(1).formacoes || [], idiomas: val(1).idiomas || [], cursos: val(2).cursos || [] }
+    const partial = outs.map((o, i) => (o.status === 'rejected' ? ['experiências', 'formação e idiomas', 'cursos e certificações'][i] : null)).filter(Boolean)
+    const model = outs.find((o) => o.status === 'fulfilled' && o.value)?.value.model
+    return json({ model, items: compare(resume, platformText, data), partial })
   } catch (e) {
     return json({ error: 'ia_falhou', message: String(e?.message || e).slice(0, 200) }, 502)
   }

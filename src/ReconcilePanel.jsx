@@ -16,7 +16,7 @@ async function compare(resume, sections) {
   })
   const out = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(out.error === 'ia_falhou' ? 'A IA não respondeu agora (limite diário gratuito?). Tente mais tarde.' : out.error === 'perfil_vazio' ? 'Não consegui ler o perfil.' : 'Falha ao comparar.')
-  return out.items || []
+  return { items: out.items || [], partial: out.partial || [] }
 }
 
 export default function ReconcileWatcher({ ext, prefs, setPrefs, resume, setResume }) {
@@ -30,13 +30,15 @@ export default function ReconcileWatcher({ ext, prefs, setPrefs, resume, setResu
       const prof = await ext.profileFull(platform)
       if (!prof?.sections) throw new Error(prof?.error || 'A extensão não respondeu. Confira se você está logada na plataforma.')
       const ignored = new Set(prefs.reconcileIgnored?.[platform] || [])
-      const items = (await compare(resume, prof.sections)).filter((i) => manual || !ignored.has(i.id))
+      const { items: all, partial } = await compare(resume, prof.sections)
+      const items = all.filter((i) => manual || !ignored.has(i.id))
+      if (!items.length && partial.length) throw new Error(`não consegui ler: ${partial.join(', ')}. Tente de novo em alguns minutos.`)
       if (!items.length) {
         setPrefs((p) => ({ ...p, reconciled: { ...(p.reconciled || {}), [platform]: new Date().toISOString() } }))
         setJob(manual ? { platform, phase: 'igual' } : null)
         return
       }
-      setJob({ platform, phase: 'escolher', items, sel: new Set(items.filter((i) => i.status === 'novo').map((i) => i.id)) })
+      setJob({ platform, phase: 'escolher', items, partial, sel: new Set(items.filter((i) => i.status === 'novo').map((i) => i.id)) })
     } catch (e) { setJob({ platform, phase: 'erro', error: e.message }) }
   }
 
@@ -93,6 +95,7 @@ export default function ReconcileWatcher({ ext, prefs, setPrefs, resume, setResu
       <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-xl">
         <header className="border-b border-slate-200 p-5">
           <h2 className="text-lg font-semibold">O seu {name} tem informações que não estão no currículo base</h2>
+          {job.partial?.length > 0 && <p className="mb-1 text-sm text-amber-700">Não consegui ler agora: {job.partial.join(', ')}. Use “Comparar com meu currículo” no cartão do {name} mais tarde para ver o resto.</p>}
           <p className="text-sm text-slate-500">Marque o que você quer trazer para o currículo base. Ele é a fonte usada para ajustar as outras plataformas. O que você não marcar não será perguntado de novo.</p>
         </header>
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-sm">
