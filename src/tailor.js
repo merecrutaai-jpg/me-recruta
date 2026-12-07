@@ -58,7 +58,9 @@ function expEntries(lines) {
 const ALIAS = { 'react.js': ['react'], 'node.js': ['node'], 'vue.js': ['vue'], llms: ['llm', 'llms', 'ia generativa', 'genai', 'large language'], 'inteligência artificial': ['ia', 'inteligencia artificial', 'ai'], 'aprendizado de máquina': ['machine learning', 'ml'], 'api rest': ['rest', 'apis rest', 'api rest'], 'ci/cd (azure pipelines)': ['ci/cd', 'ci cd', 'pipelines'], 'ui/ux design': ['ux', 'ui/ux', 'ui ux'], 'teste de software': ['testes', 'qa', 'testes automatizados'], typescript: ['ts', 'typescript'], aws: ['aws', 'amazon web services'] }
 const cleanSkill = (s) => norm(s).replace(/\(.*?\)/g, '').replace(/[^a-z0-9#+./ ]/g, ' ').replace(/\s+/g, ' ').trim()
 export function skillInJob(skill, jobText) {
-  const j = ` ${norm(jobText).replace(/[^a-z0-9#+./ ]/g, ' ').replace(/\s+/g, ' ')} `
+  // Ponto final de frase não faz parte da palavra ("PostgreSQL." no fim da
+  // frase é PostgreSQL); ponto dentro da palavra fica ("Node.js").
+  const j = ` ${norm(jobText).replace(/[^a-z0-9#+./ ]/g, ' ').replace(/\.(?=\s|$)/g, '').replace(/\s+/g, ' ')} `
   const base = cleanSkill(skill)
   const names = [base, ...(ALIAS[norm(skill).replace(/\s+/g, ' ').trim()] || ALIAS[base] || [])]
   // Partes entre parênteses também contam ("AWS (ECS, Lambda)" bate com "Lambda").

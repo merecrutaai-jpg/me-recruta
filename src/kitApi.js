@@ -1,0 +1,46 @@
+// Cliente da API do kit (Fase 1, plano §5). Todas as chamadas usam o token
+// do Supabase; nenhuma joga erro na tela sozinha — devolvem { ok, server }
+// para o componente decidir o fallback local (fila do navegador, Fase 2).
+// server:false significa "tabelas da Fase 1 ainda não aplicadas": o kit
+// continua utilizável localmente, sem extensão.
+import { supabase } from './supabase'
+
+async function token() {
+  try {
+    const { data } = await supabase.auth.getSession()
+    return data?.session?.access_token || ''
+  } catch { return '' }
+}
+
+async function call(path, { method = 'GET', body } = {}) {
+  const t = await token()
+  if (!t) return { ok: false, error: 'login_necessario' }
+  let res
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    return { ok: false, error: 'sem_rede' }
+  }
+  const out = await res.json().catch(() => ({}))
+  if (!res.ok) return { ok: false, server: out.error !== 'tabelas_nao_aplicadas', error: out.error || `erro ${res.status}`, message: out.message || '', ...out }
+  return { ok: true, server: true, ...out }
+}
+
+export const importJob = ({ url, rawText, title, company }) =>
+  call('/api/jobs/import', { method: 'POST', body: { url, raw_text: rawText, title, company } })
+
+export const prepareQueue = ({ limit = 5, jobIds, resume, prefs, answerBank, limits, resumeVersion = 1 }) =>
+  call('/api/queue/prepare', { method: 'POST', body: { limit, jobIds, resume, prefs, answerBank, limits, resume_version: resumeVersion } })
+
+export const getKit = (jobId) => call(`/api/jobs/${encodeURIComponent(jobId)}/kit`)
+
+export const getServerQueue = (status) => call(`/api/queue${status ? `?status=${encodeURIComponent(status)}` : ''}`)
+
+export const confirmServer = (jobId, outcome, note) =>
+  call(`/api/queue/${encodeURIComponent(jobId)}/confirm`, { method: 'POST', body: { outcome, note } })
+
+export const getServerUsage = () => call('/api/usage')
