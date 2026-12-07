@@ -95,6 +95,15 @@ function near(resume, name) {
   return i < 0 ? '' : r.slice(Math.max(0, i - 120), i + 260)
 }
 
+// Nome "parecido": a maioria das palavras significativas aparece no trecho do currículo.
+const STOPW = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'e', 'a', 'o', 'para', 'com', 'lato', 'sensu', 'general', 'curso'])
+function overlap(name, ctx) {
+  const ws = bare(name).split(' ').filter((w) => w.length >= 3 && !STOPW.has(w))
+  if (!ws.length) return true
+  const c = bare(ctx)
+  return ws.filter((w) => c.includes(w)).length / ws.length >= 0.6
+}
+
 export function compare(resume, platformText, data) {
   const out = []
   const seen = new Set()
@@ -122,11 +131,10 @@ export function compare(resume, platformText, data) {
     if (!inst || !curso || !has(platformText, inst) || !has(platformText, curso)) continue
     const inicio = prettyDate(f.inicio), fim = prettyDate(f.fim)
     const item = { kind: 'formacao', key: `${inst} ${curso}`, instituicao: inst, curso, inicio, fim }
-    const cursoCore = core(curso.split(',').pop()) // "Bacharelado, Computer Software Engineering" → "computer software engineering"
     const ctx = near(section(resume, 'formacao'), inst)
     if (!ctx) { push({ ...item, status: 'novo' }); continue }
     const diffs = []
-    if (!ctx.includes(cursoCore)) diffs.push('curso')
+    if (!overlap(curso.split(',').slice(1).join(' ') || curso, ctx) && !overlap(curso, ctx)) diffs.push('curso')
     const y = (inicio.match(/\d{4}/) || [])[0]
     if (y && !ctx.includes(y)) diffs.push('datas')
     if (diffs.length) push({ ...item, status: 'diferente', diffs, resumeText: ctx.slice(110, 230) })
@@ -144,7 +152,7 @@ export function compare(resume, platformText, data) {
     const nivel = has(platformText, l?.nivel) ? clip(l.nivel, 60) : ''
     const ctx = near(section(resume, 'idioma'), idioma)
     if (!ctx) push({ kind: 'idioma', key: idioma, idioma, nivel, status: 'novo' })
-    else if (nivel && !ctx.includes(norm(nivel).slice(0, 12))) push({ kind: 'idioma', key: idioma, idioma, nivel, status: 'diferente', diffs: ['nível'], resumeText: ctx.slice(110, 200) })
+    else if (nivel && !bare(ctx).includes(bare(nivel).replace(/^nivel /, '').slice(0, 12))) push({ kind: 'idioma', key: idioma, idioma, nivel, status: 'diferente', diffs: ['nível'], resumeText: ctx.slice(110, 200) })
   }
   return out
 }
