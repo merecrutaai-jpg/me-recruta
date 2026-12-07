@@ -54,7 +54,7 @@ export default function useExtension() {
     skillsJob,
     readSkills: () => request('skills:read'),
     applySkills: (plan) => request('skills:apply', { plan }),
-    marketFetch: (terms) => request('market:fetch', { terms }),
+    marketFetch: (terms, modes) => request('market:fetch', { terms, modes }),
     cathoJob,
     profileFull: (platform) => request('profile:full', { platform }),
     cathoRead: () => request('catho:read'),

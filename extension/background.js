@@ -232,29 +232,47 @@ async function profileFull(platform) {
 }
 
 // ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
-async function marketFetch(terms) {
+const GUPY_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'on-site' }
+const CATHO_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'presential' }
+// modes: modalidades aceitas; se não forem todas, cada site é consultado já filtrado por modalidade.
+async function marketFetch(terms, modes) {
+  const all = !Array.isArray(modes) || !modes.length || modes.length >= 3
+  const list = all ? [null] : modes.filter((m) => GUPY_MODE[m])
   const out = []
   for (const term of (terms || []).slice(0, 12)) {
     const q = encodeURIComponent(term)
-    const r = { term }
+    const r = { term, modes: all ? null : list }
     try {
-      let jobs = [], total = 0, more = false
-      for (let off = 0; off < 300; off += 100) { // até 3 páginas por termo
-        const j = await fetch(`https://portal.gupy.io/api/job-search/jobs?jobName=${q}&limit=100&offset=${off}`, { credentials: 'omit' }).then((x) => x.json())
-        const page = j?.data || []
-        jobs = jobs.concat(page); total = j?.pagination?.total ?? jobs.length
-        more = page.length === 100 && off + 100 >= 300
-        if (page.length < 100) break
-        await sleep(400)
+      const seen = new Map(); let total = 0, more = false
+      for (const m of list) {
+        const wp = m ? `&workplaceType=${GUPY_MODE[m]}` : ''
+        for (let off = 0; off < 300; off += 100) { // até 3 páginas por termo e modalidade
+          const j = await fetch(`https://portal.gupy.io/api/job-search/jobs?jobName=${q}&limit=100&offset=${off}${wp}`, { credentials: 'omit' }).then((x) => x.json())
+          const page = j?.data || []
+          for (const x of page) seen.set(x.jobUrl, x)
+          total += page.length
+          if (page.length === 100 && off + 100 >= 300) more = true
+          if (page.length < 100) break
+          await sleep(400)
+        }
       }
       r.gupy = {
-        total, more,
-        jobs: jobs.map((x) => ({ name: x.name, company: x.careerPageName, city: x.city, state: x.state, workplace: x.workplaceType, date: x.publishedDate, url: x.jobUrl, type: x.type })),
+        total: seen.size, more,
+        jobs: [...seen.values()].map((x) => ({ name: x.name, company: x.careerPageName, city: x.city, state: x.state, workplace: x.workplaceType, date: x.publishedDate, url: x.jobUrl, type: x.type })),
       }
     } catch (e) { r.gupy = { error: String(e?.message || e) } }
     try {
-      const h = await fetch(`https://www.catho.com.br/vagas/?q=${q}`, { credentials: 'omit' })
-      r.catho = { html: await h.text(), url: `https://www.catho.com.br/vagas/?q=${q}` }
+      if (all) {
+        const h = await fetch(`https://www.catho.com.br/vagas/?q=${q}`, { credentials: 'omit' })
+        r.catho = { html: await h.text(), url: `https://www.catho.com.br/vagas/?q=${q}` }
+      } else {
+        r.cathoByMode = []
+        for (const m of list) {
+          const url = `https://www.catho.com.br/vagas/?q=${q}&work_model=${CATHO_MODE[m]}`
+          r.cathoByMode.push({ mode: m, url, html: await (await fetch(url, { credentials: 'omit' })).text() })
+          await sleep(500)
+        }
+      }
     } catch (e) { r.catho = { error: String(e?.message || e) } }
     out.push(r)
     await sleep(700)
@@ -310,7 +328,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { started: true }
       }
       case 'skillsjob:get': return get('skillsJob', null)
-      case 'market:fetch': return marketFetch(msg.terms)
+      case 'market:fetch': return marketFetch(msg.terms, msg.modes)
       case 'catho:read': return cathoRead()
       case 'profile:full': return profileFull(msg.platform)
       case 'catho:apply': {

@@ -93,7 +93,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
     setBusy(`Buscando vagas abertas na Gupy e na Catho (${roles.length} cargos)…`)
     // A extensão busca até 12 termos: 1º termo de cada cargo, depois os 2º termos enquanto couber.
     const terms = [...new Set([...roles.map((r) => r.termos[0]), ...roles.map((r) => r.termos[1])].filter(Boolean))].slice(0, 12)
-    const raw = await ext.marketFetch(terms)
+    const raw = await ext.marketFetch(terms, modes)
     if (!Array.isArray(raw)) { setErr('A extensão não respondeu. Recarregue a página e tente de novo.'); setBusy(''); return }
     const rawByTerm = Object.fromEntries(raw.map((r) => [r.term, r]))
     const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).filter((t) => terms.includes(t)).map((t) => rawByTerm[t] && summarize(rawByTerm[t], r.cargo, modes)))]))
@@ -161,7 +161,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
           <div>
             <h2 className="text-lg font-semibold">Mercado para o seu currículo</h2>
             <p className="text-sm text-slate-500">Vagas abertas hoje na Gupy e na Catho, salários divulgados pelas empresas e a sua aderência a cada cargo.</p>
-            {!allModes(modes) && <p className="mt-1 text-xs font-medium text-sky-700">Só vagas {modeLabel(modes).toLowerCase()} (Configurações). Na Catho, contam as vagas que informam a modalidade no anúncio.</p>}
+            {!allModes(modes) && <p className="mt-1 text-xs font-medium text-sky-700">Só vagas {modeLabel(modes).toLowerCase()} (Configurações). A busca na Gupy e na Catho já é feita com esse filtro.</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <button disabled={!!busy} onClick={suggest} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50">

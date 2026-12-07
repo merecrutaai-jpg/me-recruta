@@ -83,14 +83,22 @@ export function summarize(raw, cargo, modes) {
   const filterModes = modes && modes.length && !allModes(modes)
   const gupyAll = (raw.gupy?.jobs || []).filter((j) => j.type !== 'vacancy_type_talent_pool')
   const gupyJobs = gupyAll.filter(rel).filter((j) => !filterModes || modes.includes(gupyMode(j.workplace)))
-  const cathoParsed = parseCatho(raw.catho?.html)
-  // Catho não informa a modalidade na lista: com filtro, só contam vagas que dizem a modalidade aceita.
-  const catho = { ...cathoParsed, jobs: cathoParsed.jobs.filter(rel).filter((j) => !filterModes || modeFit(detectModes(`${j.name} ${j.salaryText} ${j.city}`), modes) === 'ok') }
-  // A Catho ordena por relevância e mostra ~20 por página. Se a 1ª página já traz vagas de outra área,
-  // as do cargo acabaram ali (conta exata). Se todas são do cargo, vale o total da busca (pode haver mais).
-  const allRelevant = !filterModes && catho.jobs.length === cathoParsed.jobs.length
-  const cathoTotal = cathoParsed.total == null ? null : allRelevant ? cathoParsed.total : catho.jobs.length
-  const cathoShare = allRelevant ? 1 : 0
+  // Catho: uma página (sem filtro) ou uma por modalidade aceita (busca já filtrada pelo site).
+  const pages = raw.cathoByMode ? raw.cathoByMode.map((p) => ({ ...p, filtered: true })) : [{ ...(raw.catho || {}), filtered: false }]
+  let cathoTotal = null, cathoAll = [], cathoJobsRel = []
+  for (const pg of pages) {
+    const parsed = parseCatho(pg.html)
+    // Sem filtro do site, a modalidade só é aceita se o anúncio disser (versões antigas da extensão).
+    const ok = (j) => rel(j) && (pg.filtered || !filterModes || modeFit(detectModes(`${j.name} ${j.salaryText} ${j.city}`), modes) === 'ok')
+    const jobs = parsed.jobs.filter(ok)
+    // A Catho ordena por relevância (~20 por página): se a 1ª página já traz vagas de outra área,
+    // as do cargo acabaram ali; se todas são do cargo, vale o total da busca.
+    const allRelevant = (pg.filtered || !filterModes) && jobs.length === parsed.jobs.length
+    if (parsed.total != null) cathoTotal = (cathoTotal || 0) + (allRelevant ? parsed.total : jobs.length)
+    cathoAll = cathoAll.concat(parsed.jobs); cathoJobsRel = cathoJobsRel.concat(jobs)
+  }
+  const catho = { jobs: cathoJobsRel }
+  const cathoShare = cathoAll.length ? cathoJobsRel.length / cathoAll.length : 1
   const gupyTotal = raw.gupy?.error ? null : gupyJobs.length
   const salaries = catho.jobs.map((j) => j.salary).filter(Boolean)
   const wp = { remote: 0, hybrid: 0, 'on-site': 0 }
@@ -109,7 +117,7 @@ export function summarize(raw, cargo, modes) {
     gupyMore: !!raw.gupy?.more,
     cathoTotal,
     cathoEstimated: cathoShare < 1,
-    ignored: (gupyAll.length - gupyJobs.length) + (cathoParsed.jobs.length - catho.jobs.length),
+    ignored: (gupyAll.length - gupyJobs.length) + (cathoAll.length - catho.jobs.length),
     openings: (gupyTotal || 0) + (cathoTotal || 0),
     salary: { n: salaries.length, sample: catho.jobs.length, min: salaries.length ? Math.min(...salaries) : null, median: median(salaries), max: salaries.length ? Math.max(...salaries) : null },
     workplace: wpTotal ? { remote: Math.round((wp.remote / wpTotal) * 100), hybrid: Math.round((wp.hybrid / wpTotal) * 100), onsite: Math.round((wp['on-site'] / wpTotal) * 100), n: wpTotal } : null,
@@ -118,7 +126,7 @@ export function summarize(raw, cargo, modes) {
     titles: [...gupyJobs.map((j) => j.name), ...catho.jobs.map((j) => j.name)].slice(0, 15),
     recent,
     errors: [raw.gupy?.error && `Gupy: ${raw.gupy.error}`, raw.catho?.error && `Catho: ${raw.catho.error}`].filter(Boolean),
-    cathoUrl: raw.catho?.url || '',
+    cathoUrl: raw.catho?.url || raw.cathoByMode?.[0]?.url || '',
   }
 }
 
