@@ -35,8 +35,7 @@ export default function App({ user, onSignOut }) {
   // Envia textos gerados + currículo + preferências para a extensão sempre que mudarem.
   useEffect(() => {
     if (!ext.installed) return
-    let resumeFile = null
-    resumeFile = getLocal('resumeFile')
+    let cancelled = false
     const platforms = {}
     if (gen) {
       for (const [id, cfg] of Object.entries(FIELDS)) {
@@ -48,7 +47,13 @@ export default function App({ user, onSignOut }) {
         }
       }
     }
-    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), answerBank: prefs.answerBank || {} })
+    // O anexo padrão é o PDF gerado do currículo base atual (não o arquivo antigo do cadastro).
+    const push = (resumeFile) => !cancelled && ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), answerBank: prefs.answerBank || {} })
+    const t = setTimeout(() => {
+      if (!resume.trim()) { push(getLocal('resumeFile')); return }
+      import('./cvPdf').then(({ basePdf }) => { const f = basePdf(resume); push({ name: f.name, type: f.type, dataUrl: f.dataUrl }) }).catch(() => push(getLocal('resumeFile')))
+    }, 1500)
+    return () => { cancelled = true; clearTimeout(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ext.installed, gen, prefs, skills.confirmed, resume])
 

@@ -278,6 +278,25 @@ async function applyJobs(items) {
   return job
 }
 
+// ---- Currículo por vaga: o app gera o PDF e a extensão guarda para anexar na página daquela vaga ----
+const cvKey = (u) => String(u || '').split('#')[0].split('?')[0].replace(/\/$/, '')
+async function setJobCv(url, file) {
+  const map = await get('cvByUrl', {})
+  map[cvKey(url)] = { ...file, at: Date.now() }
+  const keep = Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, 15) // só os 15 mais recentes
+  await set({ cvByUrl: Object.fromEntries(keep) })
+  return true
+}
+// Texto da vaga (para adaptar o currículo). Sem DOMParser no service worker: limpa o HTML com regex.
+async function jobText(url) {
+  if (!/^https:\/\/(www\.catho\.com\.br\/vagas|[a-z0-9-]+\.gupy\.io\/job)/.test(url || '')) return { error: 'plataforma sem leitura de vaga' }
+  const html = await (await fetch(url, { credentials: 'omit' })).text()
+  const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/\s+/g, ' ')
+  const i = text.search(/Sobre a vaga|Descri[cç][aã]o da vaga|Responsabilidades/i)
+  const j = text.search(/Denunciar esta vaga|Vagas similares/i)
+  return { text: text.slice(i >= 0 ? i : 0, j > i ? j : undefined).slice(0, 8000) }
+}
+
 // ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
 const GUPY_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'on-site' }
 const CATHO_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'presential' }
@@ -392,6 +411,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { ok: true }
       }
       case 'applyjob:get': return get('applyJob', null)
+      case 'cv:set': return setJobCv(msg.url, msg.file)
+      case 'job:text': return jobText(msg.url)
+      case 'cv:get': return (await get('cvByUrl', {}))[cvKey(msg.url)] || null
       case 'profile:set': await set({ profile: msg.profile, profileAt: new Date().toISOString() }); return true
       case 'profile:get': return get('profile', null)
       case 'job:save': {

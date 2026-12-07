@@ -23,6 +23,22 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [err, setErr] = useState('')
   const [confirm, setConfirm] = useState(null) // itens aguardando o "pode enviar"
   const [answering, setAnswering] = useState(null)
+  const [cvBusy, setCvBusy] = useState('')
+
+  // Currículo desta vaga: texto da vaga (lido pela extensão) + currículo base → PDF (sem texto novo).
+  const makeCv = async (q, open = true) => {
+    setErr(''); setCvBusy(q.id)
+    try {
+      const jt = await ext.jobText(q.url)
+      if (!jt?.text) throw new Error(jt?.error || 'Não consegui ler a vaga.')
+      const { jobPdf } = await import('./cvPdf')
+      const f = jobPdf(resume, jt.text, q.title)
+      await ext.setJobCv(q.url, { name: f.name, type: f.type, dataUrl: f.dataUrl })
+      setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, cvHighlights: f.highlights, cvAt: new Date().toISOString() } : y)))
+      if (open) { const w = window.open(); if (w) w.document.write(`<title>${f.name}</title><iframe src="${f.dataUrl}" style="border:0;position:fixed;inset:0;width:100%;height:100%"></iframe>`) }
+    } catch (e) { setErr(e.message) }
+    setCvBusy('')
+  }
   const job = ext.applyJob
   const excluded = exclusionList(prefs, resume).all
   const sent = apps.filter((a) => a.status && a.status !== 'Aguardando sua confirmação').length
@@ -101,10 +117,12 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                 {q.company && <span className="text-slate-500"> · {q.company}</span>}
                 {!AUTO[q.platform] && <span className="ml-1 text-xs text-slate-400">(candidatura automática ainda não disponível nesta plataforma)</span>}
                 {q.note && <span className="block text-xs text-slate-500">{q.note}</span>}
+                {q.cvHighlights && <span className="block text-xs text-sky-700">Currículo desta vaga destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
                 {q.questions?.length > 0 && q.status === 'voce' && <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => (typeof x === 'string' ? x : x.label)).join(' · ')}</span>}
               </span>
               <span className="flex items-center gap-2">
                 <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${TONE[q.status]}`}>{LABEL[q.status]}</span>
+                <button onClick={() => makeCv(q)} disabled={!ext.installed || cvBusy === q.id} title="PDF com o seu currículo base, competências que a vaga cita primeiro" className="rounded border border-slate-300 px-2 py-0.5 text-xs disabled:opacity-50">{cvBusy === q.id ? 'Gerando…' : 'Currículo desta vaga'}</button>
                 {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button onClick={() => setAnswering(q)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Responder</button>}
                 {q.status !== 'fila' && q.status !== 'enviada' && q.status !== 'ja' && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
                 <button onClick={() => setQueue((x) => x.filter((y) => y.id !== q.id))} className="text-xs text-slate-400 hover:text-red-600">Tirar</button>
@@ -127,7 +145,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
           <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
             <h3 className="text-lg font-semibold">Pode enviar estas candidaturas?</h3>
             <p className="mt-1 text-sm text-slate-500">Nas 3 primeiras candidaturas o sistema pede a sua confirmação. Vai o seu currículo da plataforma (confira em Configurações e no cartão da plataforma).</p>
-            <ul className="my-3 space-y-1 text-sm">{confirm.map((c) => <li key={c.id}>• <a href={c.url} target="_blank" rel="noreferrer" className="text-sky-700 underline">{c.title}</a>{c.company ? ` — ${c.company}` : ''}</li>)}</ul>
+            <ul className="my-3 space-y-1 text-sm">{confirm.map((c) => <li key={c.id}>• <a href={c.url} target="_blank" rel="noreferrer" className="text-sky-700 underline">{c.title}</a>{c.company ? ` — ${c.company}` : ''}
+              <button onClick={() => makeCv(c)} className="ml-2 text-xs text-sky-700 underline">ver currículo desta vaga</button></li>)}</ul>
             <div className="flex justify-end gap-2">
               <button onClick={() => setConfirm(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium">Agora não</button>
               <button onClick={() => start(confirm)} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Pode enviar</button>

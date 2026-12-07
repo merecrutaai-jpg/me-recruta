@@ -90,7 +90,9 @@
 
   async function attachResume() {
     const profile = await send({ type: 'profile:get' })
-    const f = profile?.resumeFile
+    // Currículo gerado para esta vaga (se houver); senão, o PDF do currículo base atual.
+    const jobCv = await send({ type: 'cv:get', url: location.href })
+    const f = jobCv?.dataUrl ? jobCv : profile?.resumeFile
     if (!f?.dataUrl) return 'Nenhum arquivo de currículo enviado pelo painel ainda.'
     const inputs = [...document.querySelectorAll('input[type=file]')]
     const input = inputs.find((i) => /pdf|doc|curr|resume|cv/i.test((i.accept || '') + (i.name || '') + (i.id || ''))) || inputs[0]
@@ -175,6 +177,7 @@
     } else if (tab === 'curriculo') {
       const f = profile?.resumeFile
       body.innerHTML = `<div class="f"><h4>Arquivo</h4><p>${f ? esc(f.name) : '<span class="muted">nenhum — anexe no painel</span>'}</p>
+        <p class="muted">Se você gerou no painel o currículo desta vaga, ele é o anexado.</p>
         <button class="btn pri" id="att" ${f ? '' : 'disabled'}>Anexar no campo de upload desta página</button></div>`
       const b = $('#att'); if (b) b.onclick = async () => msg(await attachResume())
     } else {

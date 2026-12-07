@@ -60,6 +60,8 @@ export default function useExtension() {
     cathoJob,
     applyJob,
     applyJobs: (items) => request('apply:run', { items }),
+    setJobCv: (url, file) => request('cv:set', { url, file }),
+    jobText: (url) => request('job:text', { url }),
     applyJobGet: async () => { const j = await request('applyjob:get'); setApplyJob(j || null); return j },
     profileFull: (platform) => request('profile:full', { platform }),
     cathoRead: () => request('catho:read'),
