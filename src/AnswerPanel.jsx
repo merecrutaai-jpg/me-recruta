@@ -27,7 +27,7 @@ export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onC
       const { data } = await supabase.auth.getSession()
       const res = await fetch('/api/answers', {
         method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session?.access_token || ''}` },
-        body: JSON.stringify({ resume, prefs: facts(prefs), job: `${item.title} ${item.company || ''}`, questions: item.questions }),
+        body: JSON.stringify({ resume, prefs: facts(prefs), job: `${item.title} ${item.company || ''}`, questions: item.questions.filter((q) => !q.sensitive && !q.idDoc) }),
       })
       const out = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(out.error === 'ia_falhou' ? 'A IA não respondeu agora. Tente de novo em instantes ou responda você mesma.' : 'Falha ao sugerir respostas.')
@@ -39,7 +39,7 @@ export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onC
 
   const missing = item.questions.filter((q) => !String(ans[q.id] || '').trim() || (q.min && String(ans[q.id]).trim().length < q.min))
   const send = () => {
-    if (save) setPrefs((p) => ({ ...p, answerBank: { ...(p.answerBank || {}), ...Object.fromEntries(item.questions.map((q) => [qkey(q.label), String(ans[q.id]).trim()])) } }))
+    if (save) setPrefs((p) => ({ ...p, answerBank: { ...(p.answerBank || {}), ...Object.fromEntries(item.questions.filter((q) => !q.idDoc).map((q) => [qkey(q.label), String(ans[q.id]).trim()])) } }))
     onSend(Object.fromEntries(item.questions.map((q) => [q.id, String(ans[q.id]).trim()])))
   }
 
@@ -57,13 +57,15 @@ export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onC
             const s = sug[q.id]
             return (
               <div key={q.id}>
-                <label className="mb-1 block font-medium text-slate-700" htmlFor={`a-${q.id}`}>{q.label}</label>
+                <label className="mb-1 block font-medium text-slate-700" htmlFor={`a-${q.id}`}>{q.label}
+                  {q.idDoc && <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-xs font-medium text-rose-800">dado pessoal: só você responde, não é guardado</span>}
+                  {!q.idDoc && q.sensitive && <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-800">dado pessoal: só você responde</span>}</label>
                 {q.options?.length ? (
                   <select id={`a-${q.id}`} value={ans[q.id]} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2">
                     <option value="">Escolha…</option>{q.options.map((o) => <option key={o}>{o}</option>)}
                   </select>
                 ) : (
-                  <textarea id={`a-${q.id}`} rows={3} maxLength={q.max || 500} value={ans[q.id]} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })}
+                  <textarea id={`a-${q.id}`} rows={q.kind === 'numero' ? 1 : 3} maxLength={q.max || 500} value={ans[q.id]} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-slate-900" placeholder={q.min ? `Mínimo ${q.min} caracteres` : ''} />
                 )}
                 {s && (
@@ -79,7 +81,7 @@ export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onC
           })}
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-4">
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} className="h-4 w-4 accent-slate-900" />Usar estas respostas em perguntas iguais (banco de respostas)</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} className="h-4 w-4 accent-slate-900" />Usar estas respostas em perguntas iguais (banco de respostas; documentos e data de nascimento nunca são guardados)</label>
           <div className="flex gap-2">
             <button onClick={onClose} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium">Agora não</button>
             <button disabled={missing.length > 0} onClick={send} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{missing.length ? `Faltam ${missing.length}` : 'Enviar candidatura com estas respostas'}</button>

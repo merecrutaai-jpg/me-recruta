@@ -233,7 +233,8 @@ async function profileFull(platform) {
 
 // ---- Candidatura automática (fila). Hoje: Catho ("Quero me candidatar" da própria vaga). ----
 // item: { id, platform, url, title, company, modes? }  — modes = modalidades da vaga, se conhecidas.
-const APPLY_URL = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/ }
+const APPLY_URL = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/viewjob\?jk=[a-z0-9]+$/i }
+const APPLY_MSG = { catho: 'cathoapply:run', linkedin: 'liapply:run', indeed: 'indeedapply:run' }
 async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
   const job = { running: true, total: items.length, done: 0, current: '', results: [], source, startedAt: new Date().toISOString() }
   await set({ applyJob: job })
@@ -257,11 +258,14 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
           const [{ result: head } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => `${document.querySelector('h1')?.innerText || ''}\n${(document.querySelector('main') || document.body).innerText.slice(0, 5000)}` }).catch(() => [{}])
           const ex2 = head ? await excludedCompany(head.split('\n').slice(0, 12).join(' ')) : ''
           if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
-          else r = await sendToTab(tab.id, { type: 'cathoapply:run', answers: { byId: it.answers || {}, bank: profile?.answerBank || {} } }, 8)
+          else {
+            const cv = (await get('cvByUrl', {}))[cvKey(it.url)] || profile?.resumeFile || null
+            r = await sendToTab(tab.id, { type: APPLY_MSG[it.platform], answers: { byId: it.answers || {}, bank: profile?.answerBank || {} }, cv }, 8)
+          }
         } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
       }
       job.done += 1
-      job.results.push({ id: it.id, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
+      job.results.push({ id: it.id, platform: it.platform, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
       await set({ applyJob: { ...job } })
       if (r?.ok && !r.already) { okCount++; await bumpLog(it.platform) }
       if (r?.ok) {
@@ -337,32 +341,67 @@ async function findCathoJobs(roles, modes, limit) {
   return [...found.values()]
 }
 
+// Formato novo { enabled, hour, platforms: { catho: { on, limit } } } e antigo { enabled, catho, hour }.
+function autoCfgBg(a) {
+  const d = { catho: { on: true, limit: 10 }, linkedin: { on: true, limit: 5 }, indeed: { on: true, limit: 5 } }
+  if (!a) return { enabled: false, hour: 9, platforms: d }
+  const platforms = { ...d, ...(a.platforms || {}) }
+  if (!a.platforms && a.catho != null) platforms.catho = { on: true, limit: Number(a.catho) || 0 }
+  return { enabled: a.enabled !== false, hour: a.hour ?? 9, platforms }
+}
+
+const LI_WT = { remoto: '2', hibrido: '3', presencial: '1' }
+async function findLinkedinJobs(roles, modes, limit) {
+  const wt = !modes?.length || modes.length >= 3 ? '' : `&f_WT=${modes.map((m) => LI_WT[m]).filter(Boolean).join('%2C')}`
+  const applied = new Set((await get('jobs', [])).filter((j) => j.appliedAt).map((j) => cvKey(j.url)))
+  const found = new Map()
+  for (const role of roles) {
+    const url = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(role)}&location=Brasil&f_AL=true${wt}&start=0`
+    const html = await (await fetch(url, { credentials: 'omit' })).text()
+    for (const m of html.matchAll(/data-entity-urn="urn:li:jobPosting:(\d+)"[\s\S]*?<h3[^>]*>([\s\S]*?)<\/h3>[\s\S]*?<h4[^>]*>([\s\S]*?)<\/h4>/g)) {
+      const href = `https://www.linkedin.com/jobs/view/${m[1]}/`
+      const clean = (x) => x.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+      const title = clean(m[2]), company = clean(m[3])
+      if (found.has(cvKey(href)) || applied.has(cvKey(href)) || !titleFits(title, role)) continue
+      found.set(cvKey(href), { id: href, platform: 'linkedin', url: href, title, company, modes: !modes?.length || modes.length >= 3 ? [] : modes, role, foundAt: new Date().toISOString() })
+    }
+    await sleep(1200)
+    if (found.size >= limit) break
+  }
+  return [...found.values()]
+}
+const FINDERS = { catho: findCathoJobs, linkedin: findLinkedinJobs }
+
 async function runDaily(force = false) {
   const profile = await get('profile', null)
-  const cfg = profile?.autoApply
-  if (!cfg?.enabled && !force) return { skipped: 'desligado' }
+  const cfg = autoCfgBg(profile?.autoApply)
+  if (!cfg.enabled && !force) return { skipped: 'desligado' }
   const t = today()
   const state = await get('dailyState', {})
-  const hour = Number(cfg?.hour ?? 9)
-  if (!force && (state.lastRun === t || new Date().getHours() < hour)) return { skipped: 'fora do horário ou já rodou hoje' }
+  if (!force && (state.lastRun === t || new Date().getHours() < Number(cfg.hour))) return { skipped: 'fora do horário ou já rodou hoje' }
   const cur = await get('applyJob', null)
   if (cur?.running) return { skipped: 'fila manual em andamento' }
-  const st = (await checkConnections())?.catho
-  if (st && st.logged === false) { await notifyConnection({ id: 'catho', kind: 'saiu' }); return { skipped: 'Catho desconectada' } }
   await set({ dailyState: { ...state, lastRun: t, lastAt: new Date().toISOString() } })
-  const limit = Math.max(0, Number(cfg?.catho ?? 0))
-  const sentToday = ((await get('applyLog', {}))[t] || {}).catho || 0
-  const remaining = limit - sentToday
   const roles = String(profile?.prefs?.roles || '').split(',').map((r) => r.trim()).filter(Boolean).slice(0, 4)
   if (!roles.length) return { skipped: 'sem vagas de foco nas Configurações' }
-  if (remaining <= 0) return { skipped: 'limite do dia atingido' }
-  const found = await findCathoJobs(roles, profile?.workModes, remaining * 3)
-  // Nas 3 primeiras candidaturas a pessoa confirma: o agendamento só põe as vagas na fila.
+  const status = await checkConnections()
   const needConfirm = profile?.confirmFirst !== false && (profile?.sentCount || 0) < 3
-  if (needConfirm) { await set({ autoFound: { at: new Date().toISOString(), items: found.slice(0, remaining) } }); return { queued: found.length } }
-  await set({ autoFound: { at: new Date().toISOString(), items: [] } })
-  const job = await applyJobs(found, { maxOk: remaining, source: 'agendado' })
-  return { sent: job.results.filter((r) => r.ok && !r.already).length }
+  const report = {}
+  const queued = []
+  for (const [pid, find] of Object.entries(FINDERS)) {
+    const pc = cfg.platforms[pid]
+    if (!pc?.on) { report[pid] = 'pausado'; continue }
+    if (status?.[pid]?.logged === false) { await notifyConnection({ id: pid, kind: 'saiu' }); report[pid] = 'desconectado'; continue }
+    const remaining = Number(pc.limit || 0) - (((await get('applyLog', {}))[t] || {})[pid] || 0)
+    if (remaining <= 0) { report[pid] = 'limite do dia atingido'; continue }
+    let found = []
+    try { found = await find(roles, profile?.workModes, remaining * 3) } catch (e) { report[pid] = `busca falhou: ${e?.message || e}`; continue }
+    if (needConfirm) { queued.push(...found.slice(0, remaining)); report[pid] = `${found.length} na fila (aguardando confirmação)`; continue }
+    const job = await applyJobs(found, { maxOk: remaining, source: 'agendado' })
+    report[pid] = `${job.results.filter((r) => r.ok && !r.already).length} enviada(s)`
+  }
+  await set({ autoFound: { at: new Date().toISOString(), items: queued }, dailyState: { ...(await get('dailyState', {})), lastReport: report } })
+  return report
 }
 const setupAlarms = () => { chrome.alarms.create('daily-apply', { periodInMinutes: 30 }); chrome.alarms.create('conn-check', { periodInMinutes: 60 }); checkConnections().catch(() => {}) }
 chrome.runtime.onInstalled.addListener(setupAlarms)

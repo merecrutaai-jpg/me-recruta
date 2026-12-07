@@ -14,6 +14,7 @@ import { FIELDS } from './Generate'
 import { useStored, getLocal, deleteMyData } from './supabase'
 import { exclusionList, excludedBy } from './exclusions'
 import { MODES, acceptedModes } from './workModes'
+import { AUTO_PLATFORMS, autoCfg } from './autoApply'
 
 const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
 
@@ -49,7 +50,7 @@ export default function App({ user, onSignOut }) {
     }
     // O anexo padrão é o PDF gerado do currículo base atual (não o arquivo antigo do cadastro).
     const push = (resumeFile) => !cancelled && ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), answerBank: prefs.answerBank || {},
-      autoApply: prefs.autoApply || { enabled: false, catho: 10, hour: 9 }, confirmFirst: prefs.confirmFirst !== false, sentCount: apps.filter((a) => a.status && a.status !== 'Aguardando sua confirmação').length })
+      autoApply: autoCfg(prefs), confirmFirst: prefs.confirmFirst !== false, sentCount: apps.filter((a) => a.status && a.status !== 'Aguardando sua confirmação').length })
     const t = setTimeout(() => {
       if (!resume.trim()) { push(getLocal('resumeFile')); return }
       import('./cvPdf').then(({ basePdf }) => { const f = basePdf(resume); push({ name: f.name, type: f.type, dataUrl: f.dataUrl }) }).catch(() => push(getLocal('resumeFile')))
@@ -497,14 +498,26 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
           </label>
         </div>
         <div className="text-sm md:col-span-2 rounded-lg border border-slate-200 p-3">
-          {(() => { const a = prefs.autoApply || { enabled: false, catho: 10, hour: 9 }; const upd = (k, v) => setPrefs((p) => ({ ...p, autoApply: { ...(p.autoApply || { enabled: false, catho: 10, hour: 9 }), [k]: v } })); return (<>
-            <label className="flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" className="h-4 w-4 accent-slate-900" checked={!!a.enabled} onChange={(e) => upd('enabled', e.target.checked)} />Candidatura automática diária</label>
-            <p className="mb-2 text-xs text-slate-500">Uma vez por dia, a partir do horário escolhido e com o Chrome aberto, a extensão busca vagas novas das suas vagas de foco e modalidades, pula ex-empregadores e vagas já enviadas, e se candidata até o limite. Questionários usam só o seu banco de respostas; o resto fica para você responder.</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2">Catho: até <input type="number" min="0" max="50" value={a.catho ?? 10} onChange={(e) => upd('catho', Math.max(0, Math.min(50, Number(e.target.value) || 0)))} className="w-16 rounded border border-slate-300 px-2 py-1" /> por dia</label>
-              <label className="flex items-center gap-2">a partir das <select value={a.hour ?? 9} onChange={(e) => upd('hour', Number(e.target.value))} className="rounded border border-slate-300 px-2 py-1">{Array.from({ length: 15 }, (_, h) => h + 7).map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
-              <span className="text-xs text-slate-400">Gupy, LinkedIn, Indeed e Sólides: em breve.</span>
-            </div>
+          {(() => {
+            const a = autoCfg(prefs)
+            const save = (next) => setPrefs((p) => ({ ...p, autoApply: { ...autoCfg(p), ...next } }))
+            const plat = (id, patch) => save({ platforms: { ...a.platforms, [id]: { ...a.platforms[id], ...patch } } })
+            return (<>
+            <label className="flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" className="h-4 w-4 accent-slate-900" checked={a.enabled} onChange={(e) => save({ enabled: e.target.checked })} />Candidatura automática diária</label>
+            <p className="mb-2 text-xs text-slate-500">Uma vez por dia, a partir do horário escolhido e com o Chrome aberto, a extensão busca vagas novas das suas vagas de foco e modalidades, pula ex-empregadores e vagas já enviadas, e se candidata até o limite de cada plataforma. Questionários usam só o seu banco de respostas; o resto fica para você responder. Só envia nas plataformas em que você está conectada.</p>
+            <label className="mb-2 flex items-center gap-2">a partir das <select value={a.hour} onChange={(e) => save({ hour: Number(e.target.value) })} className="rounded border border-slate-300 px-2 py-1">{Array.from({ length: 15 }, (_, h) => h + 7).map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
+            <ul className="divide-y divide-slate-100 rounded border border-slate-200">
+              {AUTO_PLATFORMS.map((p) => { const c = a.platforms[p.id] || { on: false, limit: p.limit }; return (
+                <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <span className="font-medium">{p.name}{p.note && <span className="ml-1 text-xs font-normal text-slate-400">({p.note})</span>}</span>
+                  {p.ready ? (
+                    <span className="flex items-center gap-3">
+                      <label className="flex items-center gap-1 text-xs">até <input type="number" min="0" max="50" value={c.limit} onChange={(e) => plat(p.id, { limit: Math.max(0, Math.min(50, Number(e.target.value) || 0)) })} className="w-14 rounded border border-slate-300 px-1.5 py-0.5" /> por dia</label>
+                      <button type="button" onClick={() => plat(p.id, { on: !c.on })} className={`rounded-full px-3 py-1 text-xs font-medium ${c.on && a.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{c.on ? (a.enabled ? 'Ligado · pausar' : 'Ligado (geral desligado)') : 'Pausado · retomar'}</button>
+                    </span>
+                  ) : <span className="text-xs text-slate-400">em breve</span>}
+                </li>) })}
+            </ul>
             <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" className="h-3.5 w-3.5 accent-slate-900" checked={prefs.confirmFirst !== false} onChange={(e) => setPrefs((p) => ({ ...p, confirmFirst: e.target.checked }))} />Pedir minha confirmação nas 3 primeiras candidaturas</label>
           </>) })()}
         </div>
