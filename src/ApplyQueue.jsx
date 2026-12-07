@@ -10,6 +10,7 @@ import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
 import JobKit from './JobKit'
 import { importJob, prepareQueue, getKit } from './kitApi'
+import { matchScore } from '../lib/kit.js'
 import { PIPO } from './mascote'
 import {
   QUEUE_STATUSES, QUEUE_LABEL, QUEUE_TONE,
@@ -158,10 +159,13 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const r = await importJob({ url: link })
       if (r.ok) {
         if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setLink(''); return }
+        // O servidor não devolve aderência no import: calcula aqui, no
+        // navegador, com o currículo base (matchScore é puro, sem IA).
+        const score = matchScore(r.job?.description || '', resume).score ?? r.match_score ?? null
         const item = queueItem({ url: r.job?.url || link, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
-        item.match_score = r.match_score ?? null
+        item.match_score = score
         setQueue(upsertQueueItems(queue, [item])); setLink('')
-        setImportMsg(`Vaga adicionada — aderência ${r.match_score ?? 'não calculada'}%. Toque em “Preparar fila” para gerar o kit.`)
+        setImportMsg(`Vaga adicionada — aderência ${score == null ? 'não calculada' : `${score}%`}. Toque em “Preparar fila” para gerar o kit.`)
         return
       }
       if (r.error !== 'tabelas_nao_aplicadas' && r.error !== 'sem_rede' && r.error !== 'login_necessario') { setErr(r.message || 'Não consegui importar este link. Cole o texto da vaga abaixo.'); return }
@@ -172,10 +176,12 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const r = await importJob({ rawText })
       if (r.ok) {
         if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setRawText(''); return }
+        // Aderência calculada no navegador (ver o ramo de link acima).
+        const score = matchScore(r.job?.description || '', resume).score ?? r.match_score ?? null
         const item = queueItem({ url: r.job?.url, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
-        item.match_score = r.match_score ?? null
+        item.match_score = score
         setQueue(upsertQueueItems(queue, [item])); setRawText('')
-        setImportMsg(`Vaga adicionada a partir do texto — aderência ${r.match_score ?? 'não calculada'}%. Toque em “Preparar fila” para gerar o kit.`)
+        setImportMsg(`Vaga adicionada a partir do texto — aderência ${score == null ? 'não calculada' : `${score}%`}. Toque em “Preparar fila” para gerar o kit.`)
         return
       }
       serverErr = r
@@ -211,10 +217,19 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     }
     const done = r.prepared ?? 0
     const failed = (r.results || []).filter((x) => x.status === 'falhou')
+    // Vagas puladas (ex.: limite diário pausado/zerado) nunca somem em
+    // silêncio: o motivo aparece na tela. Antes, 'pulado' era descartado
+    // aqui e a tela dizia "Nenhum kit novo" com a fila cheia.
+    const skipped = (r.results || []).filter((x) => x.status === 'pulado')
+    const reasons = []
+    if (failed.length) reasons.push(`não consegui preparar ${failed.length} vaga(s): ${failed[0].error || 'erro'}.`)
+    if (skipped.length) reasons.push(`pulei ${skipped.length} vaga(s): ${skipped[0].error || 'limite diário'}.`)
     setPrepareMsg(done > 0
       ? `${done} kit(s) pronto(s). Abra a vaga pelo kit para candidatar.`
-      : 'Nenhum kit novo — a fila está vazia ou os kits já estavam prontos.')
-    if (failed.length) setErr(`Não consegui preparar ${failed.length} vaga(s): ${failed[0].error || 'erro'}.`)
+      : (r.results || []).length > 0
+        ? 'Nenhum kit novo — as vagas da fila foram puladas ou falharam (veja o motivo abaixo).'
+        : 'Nenhum kit novo — a fila está vazia ou os kits já estavam prontos.')
+    if (reasons.length) setErr(reasons.join(' '))
   }
 
   const openNext = () => {

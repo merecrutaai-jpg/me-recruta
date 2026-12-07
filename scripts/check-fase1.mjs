@@ -77,7 +77,7 @@ check('import: sem scraping autenticado', !/Cookie:|puppeteer|playwright|credent
 check('import: 503 quando as tabelas não existem', /tabelas_nao_aplicadas/.test(imp))
 const prep = file('functions/api/queue/prepare.js')
 check('prepare: registra em ai_jobs com retry (máx 3)', /ai_jobs/.test(prep) && /MAX_ATTEMPTS = 3/.test(prep))
-check('prepare: respeita limites diários por plataforma', /limits\[job\.platform\]/.test(prep))
+check('prepare: respeita limites diários por plataforma', /resolvePlatformLimit\(limits, job\.platform\)/.test(prep))
 check('prepare: usa generateKit (cache por hash)', /generateKit/.test(prep))
 const kit = file('functions/api/jobs/[id]/kit.js')
 check('kit: URL assinada de 1h + kit_nao_preparado', /sbStorageSign/.test(kit) && /kit_nao_preparado/.test(kit))

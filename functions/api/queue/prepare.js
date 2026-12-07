@@ -10,7 +10,21 @@ import { json, authUser, sbRest, tableMissing } from '../../../lib/ai.js'
 import { generateKit } from '../../../lib/generate-kit.js'
 
 const MAX_ATTEMPTS = 3
-const DEFAULT_LIMITS = { catho: 20, linkedin: 5, indeed: 5, gupy: 5, solides: 5 }
+export const DEFAULT_LIMITS = { catho: 20, linkedin: 5, indeed: 5, gupy: 5, solides: 5 }
+// Limite diário padrão para plataforma sem limite configurado (ex.: 'outra',
+// a plataforma de toda vaga de texto colado e de link de site desconhecido).
+export const DEFAULT_PLATFORM_LIMIT = 5
+
+// Resolve o limite diário de uma plataforma. "Sem limite configurado" NÃO é
+// "limite zerado": só um valor explícito 0 (pausado pela pessoa nas
+// Configurações) pula a vaga. Sem isso, vaga de texto colado (platform
+// 'outra', que não existe em DEFAULT_LIMITS nem no mapa que o front manda)
+// era pulada sempre — e o front descartava o pulo em silêncio, então a tela
+// dizia "Nenhum kit novo" com a fila cheia (bug de 07/12/2026).
+export function resolvePlatformLimit(limits, platform) {
+  const raw = limits?.[platform]
+  return raw == null ? DEFAULT_PLATFORM_LIMIT : Number(raw) || 0
+}
 
 export async function onRequestPost({ request, env }) {
   const user = await authUser(request)
@@ -34,7 +48,7 @@ export async function onRequestPost({ request, env }) {
     const jobRes = await sbRest(request, `jobs?select=*&id=eq.${item.job_id}&user_id=eq.${user.id}&limit=1`)
     const job = Array.isArray(jobRes.data) ? jobRes.data[0] : null
     if (!job) { results.push({ job_id: item.job_id, status: 'falhou', error: 'vaga não encontrada' }); continue }
-    const platformLimit = Number(limits[job.platform]) || 0
+    const platformLimit = resolvePlatformLimit(limits, job.platform)
     if (platformLimit <= 0) { results.push({ job_id: job.id, status: 'pulado', error: `limite diário de ${job.platform} pausado ou zerado nas Configurações` }); continue }
 
     // ai_jobs: registra a tentativa (retry com limite).
