@@ -7,6 +7,8 @@ import AnswerPanel from './AnswerPanel'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
 import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
+import JobKit from './JobKit'
+import { importJob, prepareQueue, getKit } from './kitApi'
 import {
   QUEUE_STATUSES, QUEUE_LABEL, QUEUE_TONE,
   normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
@@ -40,29 +42,38 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [err, setErr] = useState('')
   const [confirm, setConfirm] = useState(null) // itens aguardando o "pode enviar"
   const [answering, setAnswering] = useState(null)
-  const [cvBusy, setCvBusy] = useState('')
   const [statusFilter, setStatusFilter] = useState('todos')
   const [platformFilter, setPlatformFilter] = useState('todas')
   const [page, setPage] = useState(1)
   const [skipFor, setSkipFor] = useState(null)
   const [skipReason, setSkipReason] = useState('')
   const [learnedMsg, setLearnedMsg] = useState('')
+  // Kit da vaga (Fase 1): tela por vaga + importação pelo servidor.
+  const [importMode, setImportMode] = useState('link')
+  const [rawText, setRawText] = useState('')
+  const [importMsg, setImportMsg] = useState('')
+  const [prepareBusy, setPrepareBusy] = useState(false)
+  const [prepareMsg, setPrepareMsg] = useState('')
+  const [kitItem, setKitItem] = useState(null)
+  const [kitData, setKitData] = useState(null)
+  const [kitLoading, setKitLoading] = useState(false)
+  const [kitError, setKitError] = useState('')
 
-  // Currículo desta vaga: texto da vaga (lido pela extensão) + currículo base → PDF (sem texto novo).
+  // PDF da vaga (fallback local do kit, via extensão): texto da vaga (lido pela
+  // extensão) + currículo base → PDF (sem texto novo).
   const makeCv = async (q, open = true) => {
-    setErr(''); setCvBusy(q.id)
+    setErr('')
     try {
       const jt = await ext.jobText(q.url)
       if (!jt?.text) throw new Error(jt?.error || 'Não consegui ler a vaga.')
       const { jobPdf } = await import('./cvPdf')
       const f = jobPdf(resume, jt.text, q.title)
       await ext.setJobCv(q.url, { name: f.name, type: f.type, dataUrl: f.dataUrl })
-      // Currículo desta vaga gerado = kit pronto (Fase 2; o kit completo com PDF
+      // PDF gerado no navegador = kit pronto (Fase 2; o kit completo com PDF
       // e respostas é Fase 1 — aqui o estado marca o que já existe).
       setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, cvHighlights: f.highlights, cvAt: new Date().toISOString(), status: y.status === 'fila' ? 'kit' : y.status } : y)))
       if (open) { const w = window.open(); if (w) w.document.write(`<title>${f.name}</title><iframe src="${f.dataUrl}" style="border:0;position:fixed;inset:0;width:100%;height:100%"></iframe>`) }
     } catch (e) { setErr(e.message) }
-    setCvBusy('')
   }
   const job = ext.applyJob
   const excluded = exclusionList(prefs, resume).all
@@ -121,12 +132,95 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const todayKey = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
   const todayLog = daily?.log?.[todayKey] || {}
 
-  const add = () => {
-    setErr('')
+  const add = async () => {
+    setErr(''); setImportMsg('')
+    // Fase 1: o servidor importa (extrai metadados públicos, deduplica, calcula
+    // aderência). Sem as tabelas, cai no fluxo local — a vaga entra na fila
+    // do navegador do mesmo jeito, sem extensão.
+    if (importMode === 'link') {
+      const r = await importJob({ url: link })
+      if (r.ok) {
+        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setLink(''); return }
+        const item = queueItem({ url: r.job?.url || link, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs) })
+        item.match_score = r.match_score ?? null
+        setQueue(upsertQueueItems(queue, [item])); setLink('')
+        setImportMsg(`Vaga adicionada — aderência ${r.match_score ?? 'não calculada'}%. Toque em “Preparar fila” para gerar o kit.`)
+        return
+      }
+      if (r.error !== 'tabelas_nao_aplicadas' && r.error !== 'sem_rede' && r.error !== 'login_necessario') { setErr(r.message || 'Não consegui importar este link. Cole o texto da vaga abaixo.'); return }
+      // tabelas não aplicadas / sem rede / sem sessão: fluxo local.
+    } else {
+      if (rawText.trim().length < 80) { setErr('Cole o texto completo da vaga (título, empresa e descrição).'); return }
+      const r = await importJob({ rawText })
+      if (r.ok) {
+        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setRawText(''); return }
+        const item = queueItem({ url: r.job?.url, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs) })
+        item.match_score = r.match_score ?? null
+        setQueue(upsertQueueItems(queue, [item])); setRawText('')
+        setImportMsg(`Vaga adicionada a partir do texto — aderência ${r.match_score ?? 'não calculada'}%. Toque em “Preparar fila” para gerar o kit.`)
+        return
+      }
+    }
+    if (importMode === 'text') {
+      // Texto colado sem servidor: sem hash não dá para deduplicar nem
+      // guardar a vaga — avisa e pede para tentar de novo, em vez de
+      // criar uma vaga sem identidade na fila.
+      setErr('Não consegui importar o texto agora (servidor indisponível). Tente de novo em instantes.')
+      return
+    }
     const it = queueItem({ url: link.trim() })
     if (!/^https:\/\//.test(it.url)) return setErr('Cole o link da vaga.')
     if (queue.some((q) => dedupeKey(q) === dedupeKey(it))) return setErr('Essa vaga já está na fila.')
     setQueue((q) => [it, ...q]); setLink('')
+    setImportMsg('Vaga adicionada na fila deste navegador. O servidor não estava disponível — prepare o kit depois, quando houver conexão.')
+  }
+
+  // Preparar fila (Fase 1): gera os kits no servidor (PDF + respostas +
+  // checklist), respeitando os limites do dia. Sem as tabelas, o kit de
+  // cada vaga continua sendo gerado no navegador, um por vez.
+  const prepareFila = async () => {
+    setPrepareBusy(true); setPrepareMsg(''); setErr('')
+    const prefsForKit = { salaryText: prefs.salaryText, salMin: prefs.salMin, salMax: prefs.salMax }
+    const limits = Object.fromEntries(AUTO_PLATFORMS.map((p) => [p.id, p.limit]))
+    const r = await prepareQueue({ limit: 5, resume, prefs: prefsForKit, answerBank: prefs.answerBank || {}, limits })
+    setPrepareBusy(false)
+    if (!r.ok) {
+      if (r.error === 'tabelas_nao_aplicadas' || r.error === 'sem_rede') {
+        setPrepareMsg('O servidor de kits ainda não está disponível (tabelas não aplicadas ou sem conexão). Gere o kit de cada vaga no navegador pelo botão “Baixar / copiar kit”.')
+      } else setErr(r.message || 'Não consegui preparar a fila agora.')
+      return
+    }
+    const done = r.prepared ?? 0
+    const failed = (r.results || []).filter((x) => x.status === 'falhou')
+    setPrepareMsg(done > 0
+      ? `${done} kit(s) pronto(s). Abra a vaga pelo kit para candidatar.`
+      : 'Nenhum kit novo — a fila está vazia ou os kits já estavam prontos.')
+    if (failed.length) setErr(`Não consegui preparar ${failed.length} vaga(s): ${failed[0].error || 'erro'}.`)
+  }
+
+  const openNext = () => {
+    const next = queue.find((q) => q.status === 'kit' || q.status === 'fila')
+    if (!next) { setPrepareMsg('Não há próxima vaga na fila. Adicione um link acima.'); return }
+    setAnswering(next)
+  }
+
+  const openKit = async (q) => {
+    setKitItem(q); setKitData(null); setKitError(''); setKitLoading(true)
+    const r = await getKit(q.id)
+    setKitLoading(false)
+    if (r.ok) {
+      setKitData({ match_score: r.kit?.match_score, answers: r.kit?.answers || [], checklist: r.kit?.checklist || {}, pdf_url: r.pdf_url, pdf_missing: r.pdf_missing })
+    } else if (r.error === 'kit_nao_preparado') {
+      setKitError('Este kit ainda não foi preparado. Toque em “Preparar fila” — ou em “Baixar PDF do kit” abaixo para gerar o PDF no navegador.')
+    } else if (r.error === 'tabelas_nao_aplicadas' || r.error === 'sem_rede') {
+      setKitError('O kit do servidor não está disponível agora. Use “Baixar PDF do kit” abaixo para gerar no navegador.')
+    } else setKitError(r.message || 'Não consegui abrir o kit agora.')
+  }
+
+  const downloadLocalKit = async () => {
+    if (!kitItem) return
+    setErr('')
+    try { await makeCv(kitItem, true); setKitItem(null) } catch (e) { setKitError(String(e?.message || e)) }
   }
   const pending = queue.filter((q) => (q.status === 'fila' || q.status === 'kit') && AUTO[q.platform])
   const retryable = queue.filter((q) => (q.status === 'nao-enviada' || q.status === 'voce') && AUTO[q.platform] && !q.unknownFormat)
@@ -187,16 +281,30 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-semibold">Candidatura automática</h2>
-          <p className="text-sm text-slate-500">A extensão abre cada vaga em segundo plano e se candidata com o seu currículo da plataforma. Ela pula empresas da sua lista de exclusão e modalidades fora de “{modeLabel(acceptedModes(prefs))}”, recusa ofertas pagas responde questionários com a IA (só com fatos do seu currículo e das Configurações) e segue até o fim da fila; você pode pausar, continuar ou parar. Hoje funciona na Catho, no LinkedIn (Candidatura simplificada) e no Indeed (candidatura pelo Indeed).</p>
+          <h2 className="font-semibold">Candidaturas</h2>
+          <p className="text-sm text-slate-500">O kit da vaga é o modo padrão e não precisa de extensão: prepare a fila e candidate-se com o PDF adaptado e as respostas prontas. A extensão é opcional — com ela instalada, o envio automático abre cada vaga em segundo plano, pula empresas da sua lista de exclusão e modalidades fora de “{modeLabel(acceptedModes(prefs))}”, recusa ofertas pagas, responde questionários com a IA (só com fatos do seu currículo e das Configurações) e segue até o fim da fila; você pode pausar, continuar ou parar. Hoje o automático funciona na Catho, no LinkedIn (Candidatura simplificada) e no Indeed (candidatura pelo Indeed).</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!job?.running && <button disabled={!ext.installed || !pending.length} title={!ext.installed ? 'O envio automático precisa da extensão instalada. Sem ela, abra a vaga e candidate-se manualmente.' : !pending.length ? 'Nenhuma vaga na fila para as plataformas com envio automático.' : 'Enviar as vagas da fila'}
-            onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-            {`Iniciar envio${pending.length ? ` (${pending.length})` : ''}`}
-          </button>}
-          {!ext.installed && !job?.running && <span className="text-xs text-slate-500">Envio automático indisponível sem a extensão — abra cada vaga pelo link e candidate-se manualmente.</span>}
+          {!job?.running && (
+            <>
+              <button disabled={prepareBusy || !queue.some((q) => q.status === 'fila' || q.status === 'kit')} title="Gerar os kits da fila no servidor: PDF adaptado, respostas prontas e checklist por vaga, sem extensão"
+                onClick={prepareFila}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {prepareBusy ? 'Preparando…' : 'Preparar fila'}
+              </button>
+              <button disabled={!queue.some((q) => q.status === 'kit' || q.status === 'fila')} title="Abrir a próxima vaga da fila para candidatar com o kit"
+                onClick={openNext}
+                className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 text-sm font-medium text-sky-800 disabled:opacity-50">
+                Abrir próxima vaga
+              </button>
+              {ext.installed && <button disabled={!pending.length} title="Enviar as vagas da fila com a extensão (modo automático opcional)"
+                onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50">
+                {`Enviar com a extensão${pending.length ? ` (${pending.length})` : ''}`}
+              </button>}
+            </>
+          )}
+          {!ext.installed && !job?.running && <span className="text-xs text-slate-500">Envio automático indisponível sem a extensão — o kit funciona sem ela: prepare a fila, abra a vaga e candidate-se com o PDF e as respostas prontas.</span>}
           {job?.running && <span className="text-sm text-slate-600">{job.paused ? 'Pausado' : job.ctl === 'pause' ? 'Pausando (termina a vaga atual)' : job.ctl === 'stop' ? 'Parando (termina a vaga atual)' : 'Enviando'} {job.done}/{job.total}</span>}
           {job?.running && !job.paused && job.ctl !== 'pause' && <button onClick={async () => { await ext.applyPause(); ext.applyJobGet() }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Pausar</button>}
           {job?.running && (job.paused || job.ctl === 'pause') && <button onClick={async () => { await ext.applyResume(); ext.applyJobGet() }} className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">Continuar</button>}
@@ -210,11 +318,27 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         {daily?.state?.lastAt && ` · última busca: ${new Date(daily.state.lastAt).toLocaleString('pt-BR')}`}
         {auto.enabled && ext.installed && <button onClick={async () => { await ext.dailyRun(); setTimeout(() => ext.applyJobGet(), 3000) }} className="ml-2 text-sky-700 underline">rodar agora</button>}
       </p>
-      <div className="flex gap-2">
-        <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Cole o link de uma vaga da Catho, LinkedIn ou Indeed (ou adicione pela tela Mercado)"
-          className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
-        <button onClick={add} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">Adicionar à fila</button>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-slate-500">Adicionar vaga:</span>
+        <button onClick={() => setImportMode('link')} className={`rounded-full px-3 py-1 ${importMode === 'link' ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white'}`}>Por link</button>
+        <button onClick={() => setImportMode('text')} className={`rounded-full px-3 py-1 ${importMode === 'text' ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white'}`}>Colar texto da vaga</button>
+        <span className="text-xs text-slate-400">Sem extensão: o servidor extrai título, empresa e descrição dos metadados públicos. Páginas que pedem login pedem o texto colado.</span>
       </div>
+      {importMode === 'link' ? (
+        <div className="flex gap-2">
+          <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Cole o link de uma vaga da Catho, LinkedIn ou Indeed (ou adicione pela tela Mercado)"
+            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
+          <button onClick={add} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">Adicionar à fila</button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <textarea value={rawText} onChange={(e) => setRawText(e.target.value)} rows={6} placeholder="Cole aqui o texto da vaga: título, empresa e a descrição completa"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
+          <button onClick={add} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">Adicionar vaga pelo texto</button>
+        </div>
+      )}
+      {importMsg && <p className="text-sm text-emerald-700">{importMsg}</p>}
+      {prepareMsg && <p className="text-sm text-slate-600">{prepareMsg}</p>}
       {err && <p className="text-sm text-red-700">{err}</p>}
       {job?.running && job.current && <p className="text-sm text-sky-700">Agora: {job.current}</p>}
       {!job?.running && job?.stopped && job?.pending?.length > 0 && <p className="text-sm text-slate-600">Envio parado com {job.pending.length} vaga(s) sem tentar: elas continuam na fila.</p>}
@@ -252,7 +376,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                         {q.note && !q.failure && <span className="block text-xs text-slate-500">{q.note}</span>}
                         {q.status === 'pulada' && q.skipReason && <span className="block text-xs text-slate-500">Motivo: {q.skipReason}</span>}
                         {q.confirmedAt && q.status === 'enviada' && <span className="block text-xs text-slate-500">Confirmada em {new Date(q.confirmedAt).toLocaleDateString('pt-BR')}{q.confirmedMode === 'manual' ? ' (manual)' : ' (automática)'}</span>}
-                        {q.cvHighlights && <span className="block text-xs text-sky-700">Currículo desta vaga destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
+                        {q.cvHighlights && <span className="block text-xs text-sky-700">O kit destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
                         {q.questions?.length > 0 && q.status === 'voce' && (
                           <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => cleanText(typeof x === 'string' ? x : x.label)).join(' · ')}
                             {typeof q.questions[0] === 'object' && onEditBankAnswer && <button onClick={() => onEditBankAnswer(q.questions[0].label)} className="ml-2 underline">Editar resposta no banco</button>}
@@ -268,7 +392,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                       </span>
                       <span className="flex flex-wrap items-center gap-2">
                         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${QUEUE_TONE[q.status] || QUEUE_TONE.fila}`}>{QUEUE_LABEL[q.status] || q.status}</span>
-                        <button onClick={() => makeCv(q)} disabled={!ext.installed || cvBusy === q.id} title={!ext.installed ? 'O currículo desta vaga precisa da extensão para ler a vaga. Sem ela, use o PDF do currículo base na aba “Currículo base”.' : 'PDF com o seu currículo base, competências que a vaga cita primeiro'} className="rounded border border-slate-300 px-2 py-0.5 text-xs disabled:opacity-50">{cvBusy === q.id ? 'Gerando…' : 'Currículo desta vaga'}</button>
+                        <button onClick={() => openKit(q)} title="Abrir o kit desta vaga: aderência, PDF para baixar, respostas para copiar e o botão para abrir a vaga" className="rounded border border-slate-300 px-2 py-0.5 text-xs">Baixar / copiar kit</button>
                         {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button onClick={() => setAnswering(q)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Responder</button>}
                         {q.answers && Object.values(q.answers).some((v) => String(v || '').trim()) && (
                           <button onClick={() => learnFromItem(q)} title="Salvar as respostas deste item no banco de respostas, sem abrir outra tela" className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">Salvar respostas no banco</button>
@@ -323,13 +447,18 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
             <h3 className="text-lg font-semibold">Pode enviar estas candidaturas?</h3>
             <p className="mt-1 text-sm text-slate-500">Nas 3 primeiras candidaturas o sistema pede a sua confirmação. Vai o seu currículo da plataforma (confira em Configurações e no cartão da plataforma).</p>
             <ul className="my-3 space-y-1 text-sm">{confirm.map((c) => <li key={c.id}>• <a href={c.url} target="_blank" rel="noreferrer" className="text-sky-700 underline">{c.title}</a>{c.company ? ` — ${c.company}` : ''}
-              <button onClick={() => makeCv(c)} className="ml-2 text-xs text-sky-700 underline">ver currículo desta vaga</button></li>)}</ul>
+              <button onClick={() => { setConfirm(null); openKit(c) }} className="ml-2 text-xs text-sky-700 underline">ver kit desta vaga</button></li>)}</ul>
             <div className="flex justify-end gap-2">
               <button onClick={() => setConfirm(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium">Agora não</button>
               <button onClick={() => start(confirm)} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Pode enviar</button>
             </div>
           </div>
         </div>
+      )}
+      {kitItem && (
+        <JobKit job={kitItem} kit={kitData} loading={kitLoading} error={kitError} onClose={() => setKitItem(null)}
+          onOpenJob={() => { markOpened(kitItem); window.open(kitItem.url, '_blank', 'noopener,noreferrer') }}
+          onDownloadLocal={downloadLocalKit} />
       )}
     </section>
   )
