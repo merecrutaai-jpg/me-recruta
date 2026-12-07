@@ -180,6 +180,8 @@
         <p class="muted">${isJob ? '' : 'Esta página não parece ser de uma vaga. '}Dica: selecione o texto da descrição antes de salvar.</p>
         <button class="btn pri" id="sv">Salvar vaga</button></div>`
       $('#sv').onclick = async () => { const n = await send({ type: 'job:save', job: captureJob() }); msg(n ? `Vaga salva (${n} no total).` : 'Erro ao salvar.') }
+      const company = captureJob().company
+      send({ type: 'company:excluded', company }).then((x) => { if (x) msg(`Atenção: “${x}” está na sua lista de não candidatar (empresa onde você já trabalhou ou que você excluiu).`) })
     }
   }
 

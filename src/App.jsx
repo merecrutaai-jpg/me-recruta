@@ -11,6 +11,7 @@ import useExtension from './useExtension'
 import InstallExtension from './InstallExtension'
 import { FIELDS } from './Generate'
 import { useStored, getLocal, deleteMyData } from './supabase'
+import { exclusionList, excludedBy } from './exclusions'
 
 const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
 
@@ -45,7 +46,7 @@ export default function App({ user, onSignOut }) {
         }
       }
     }
-    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed })
+    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ext.installed, gen, prefs, skills.confirmed, resume])
 
@@ -111,7 +112,7 @@ export default function App({ user, onSignOut }) {
         {tab === 'Plano por plataforma' && <Plan checks={checks} setChecks={setChecks} progress={progress} />}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
-        {tab === 'Candidaturas' && <Applications apps={apps} setApps={setApps} blocked={prefs.blocked} ext={ext} />}
+        {tab === 'Candidaturas' && <Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} />}
         {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}
       </main>
     </div>
@@ -308,11 +309,10 @@ function SkillList({ title, items, tone, actions }) {
   )
 }
 
-function Applications({ apps, setApps, blocked, ext }) {
+function Applications({ apps, setApps, excluded, ext }) {
   const empty = { platform: PLATFORMS[0].id, company: '', role: '', link: '', fit: '', status: STATUS[0] }
   const [copied, setCopied] = useState(false)
-  const blockedList = (blocked || '').split(/[,;\n]/).map((b) => b.trim().toLowerCase()).filter(Boolean)
-  const isBlocked = (c) => blockedList.some((b) => c.toLowerCase().includes(b))
+  const isBlocked = (c) => !!excludedBy(c, excluded)
   const report = () => apps.map((a) => `${a.date} | ${a.company} | ${a.role} | ${PLATFORMS.find((p) => p.id === a.platform)?.name} | aderência ${a.fit || '-'}% | ${a.status}`).join('\n')
   const copy = async () => { try { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* sem clipboard */ } }
   const [form, setForm] = useState(empty)
@@ -338,7 +338,7 @@ function Applications({ apps, setApps, blocked, ext }) {
         <input className={`${field} md:col-span-2`} placeholder="Cargo" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} />
         <input className={field} placeholder="Link da vaga" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} />
         <input className={field} type="number" min="0" max="100" placeholder="Aderência %" value={form.fit} onChange={(e) => setForm({ ...form, fit: e.target.value })} />
-        {form.company && isBlocked(form.company) && <p className="text-sm text-red-600 md:col-span-6">Empresa na sua lista de exclusão — não registrar/candidatar.</p>}
+        {form.company && isBlocked(form.company) && <p className="text-sm text-red-600 md:col-span-6">Empresa na sua lista de exclusão (ou onde você já trabalhou) — não registrar/candidatar.</p>}
         <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Registrar</button>
       </form>
 
@@ -463,6 +463,13 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
         {L({ label: 'Pretensão mínima (R$)', children: <input type="number" className={f} value={prefs.salMin} onChange={set('salMin')} /> })}
         {L({ label: 'Pretensão máxima (R$)', children: <input type="number" className={f} value={prefs.salMax} onChange={set('salMax')} /> })}
         {L({ label: 'Empresas excluídas (separe por vírgula)', wide: true, children: <textarea rows={2} className={f} placeholder="ou deixe vazio" value={prefs.blocked} onChange={set('blocked')} /> })}
+        <div className="text-sm md:col-span-2">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-slate-900" checked={prefs.skipPastEmployers !== false} onChange={(e) => setPrefs((p) => ({ ...p, skipPastEmployers: e.target.checked }))} />
+            <span><span className="font-medium text-slate-700">Não me candidatar a empresas onde já trabalhei</span>
+              <span className="block text-xs text-slate-500">{exclusionList({ skipPastEmployers: true }, resume).past.join(', ') || 'Nenhuma empresa encontrada na experiência do currículo base.'}</span></span>
+          </label>
+        </div>
       </div>
       <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
         <h2 className="mb-2 font-semibold text-slate-800">Regras fixas do agente</h2>

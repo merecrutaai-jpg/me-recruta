@@ -3,6 +3,7 @@ import { supabase, useStored } from './supabase'
 import { summarize, chanceScore, brl } from './market'
 import { focusRole } from './linkedinAdvice'
 import { sameTitle } from './cathoPlan'
+import { exclusionList, excludedBy } from './exclusions'
 import InstallExtension from './InstallExtension'
 
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
@@ -61,6 +62,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
   const [newRole, setNewRole] = useState('')
   const [open, setOpen] = useState(null)
   const focus = focusRole(prefs)
+  const excluded = exclusionList(prefs, resume).all
 
   const suggest = async () => {
     setErr(''); setBusy('Lendo seu currículo e sugerindo cargos…')
@@ -255,7 +257,8 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                               <h4 className="mb-1 font-semibold">Vagas abertas agora</h4>
                               <ul className="space-y-1">
                                 {(r.d?.recent || []).map((j) => (
-                                  <li key={j.url}><a href={j.url} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{j.name}</a>
+                                  <li key={j.url} className={excludedBy(j.company, excluded) ? 'opacity-50' : ''}><a href={j.url} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{j.name}</a>
+                                    {excludedBy(j.company, excluded) && <span className="ml-1 rounded bg-slate-200 px-1 text-xs text-slate-600">não candidatar: {excludedBy(j.company, excluded)}</span>}
                                     <span className="text-xs text-slate-400"> · {j.source}{j.company ? ` · ${j.company}` : ''}{j.place ? ` · ${j.place}` : ''}{j.salaryText ? ` · ${j.salaryText}` : ''}</span></li>
                                 ))}
                               </ul>

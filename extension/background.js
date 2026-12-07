@@ -135,6 +135,16 @@ async function applySkills(plan) {
   return job
 }
 
+// Empresa na lista de exclusão (manual + onde já trabalhou), enviada pelo app no perfil.
+const normCo = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/\b(s\.?\s?a\.?|ltda\.?|eireli|me|servi[cç]os em tecnologia)\b/g, ' ').replace(/[^a-z0-9& ]/g, ' ').replace(/\s+/g, ' ').trim()
+async function excludedCompany(company) {
+  const list = (await get('profile', null))?.excluded || []
+  const c = normCo(company)
+  if (!c) return ''
+  return list.find((x) => { const n = normCo(x); return n.length >= 3 && ` ${c} `.includes(` ${n} `) }) || ''
+}
+
 // ---- Catho: ler e ajustar o currículo pelos formulários do próprio site ----
 const CATHO_CV = 'https://www.catho.com.br/curriculo/'
 const cathoUrlOk = (u) => /^https:\/\/www\.catho\.com\.br\/curriculo\/\d+(\/[a-z-]+(\/\d+){0,2})?\/?$/.test(u || '')
@@ -314,11 +324,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'profile:get': return get('profile', null)
       case 'job:save': {
         const jobs = await get('jobs', [])
-        if (!jobs.some((j) => j.url === msg.job.url)) jobs.unshift({ ...msg.job, savedAt: new Date().toISOString() })
+        const excludedBy = await excludedCompany(msg.job?.company)
+        if (!jobs.some((j) => j.url === msg.job.url)) jobs.unshift({ ...msg.job, excludedBy, savedAt: new Date().toISOString() })
         await set({ jobs: jobs.slice(0, 500) })
         return jobs.length
       }
       case 'jobs:get': return get('jobs', [])
+      case 'company:excluded': return excludedCompany(msg.company)
       case 'jobs:remove': {
         const jobs = (await get('jobs', [])).filter((j) => j.url !== msg.url)
         await set({ jobs })
