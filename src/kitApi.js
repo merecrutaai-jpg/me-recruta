@@ -40,7 +40,7 @@ export const getKit = (jobId) => call(`/api/jobs/${encodeURIComponent(jobId)}/ki
 
 export const getServerQueue = (status) => call(`/api/queue${status ? `?status=${encodeURIComponent(status)}` : ''}`)
 
-export const confirmServer = (jobId, outcome, note) =>
-  call(`/api/queue/${encodeURIComponent(jobId)}/confirm`, { method: 'POST', body: { outcome, note } })
+export const confirmServer = (jobId, outcome, note, extra) =>
+  call(`/api/queue/${encodeURIComponent(jobId)}/confirm`, { method: 'POST', body: { outcome, note, ...(extra || {}) } })
 
 export const getServerUsage = () => call('/api/usage')
