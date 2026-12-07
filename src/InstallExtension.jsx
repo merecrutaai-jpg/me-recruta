@@ -82,7 +82,7 @@ export default function InstallExtension({ compact = false }) {
       </ol>
       {!compact && (
         <p className="text-xs text-slate-500">
-          Em breve a extensão estará na {browser === 'edge' ? 'loja do Edge' : 'Chrome Web Store'} e a instalação será com um clique.
+          {`Em breve a extensão estará na ${browser === 'edge' ? 'loja do Edge' : 'Chrome Web Store'} e a instalação será com um clique.`}
         </p>
       )}
     </div>

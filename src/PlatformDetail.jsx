@@ -70,7 +70,7 @@ export default function PlatformDetail({ platform, status, ext, prefs, setPrefs,
               <button onClick={() => goTo('Plano por plataforma')} className="text-sky-700 underline">Abrir checklist completo</button>
             </>
           ) : !ext.installed ? (
-            <p className="text-slate-600">Instale a extensão (aviso no topo do site) para ler seu perfil do LinkedIn e comparar com a vaga de foco.</p>
+            <p className="text-slate-600">Instale a extensão (aviso no topo da página, acima do painel, ou o cartão “Instale a extensão” no Painel) para ler seu perfil do LinkedIn e comparar com a vaga de foco.</p>
           ) : !snap ? (
             <div className="space-y-3">
               <p className="text-slate-600">Ainda não li seu perfil do LinkedIn. A extensão abre o seu perfil em segundo plano, lê título, “Sobre”, experiências e competências, e fecha a aba. Nada é alterado.</p>

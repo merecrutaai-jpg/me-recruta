@@ -57,6 +57,25 @@ async function fetchProfile(platform) {
   })
 }
 
+// Sem DOMParser no service worker: decodifica entidades numéricas (decimais
+// &#234; e hexadecimais &#xEA;) e as nomeadas mais comuns. Antes só &#decimal;
+// era tratado, por isso títulos chegavam como "S&#xEA;nior" / "Cach&#xE9;".
+const NAMED_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ecirc: 'ê', Ecirc: 'Ê',
+  eacute: 'é', Eacute: 'É', egrave: 'è', agrave: 'à', aacute: 'á', atilde: 'ã', Atilde: 'Ã',
+  acirc: 'â', ccedil: 'ç', Ccedil: 'Ç', iacute: 'í', oacute: 'ó', ocirc: 'ô', otilde: 'õ',
+  uacute: 'ú', ntilde: 'ñ', hellip: '…', mdash: '—', ndash: '–', ldquo: '“', rdquo: '”',
+}
+const decodeEntities = (s) => String(s || '')
+  .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+  .replace(/&([a-zA-Z]+);/g, (m, name) => NAMED_ENTITIES[name] ?? m)
+const stripMarkdown = (s) => String(s || '')
+  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  .replace(/(\*\*|__)([^*_]+?)\1/g, '$2')
+  .replace(/`([^`]+)`/g, '$1')
+const cleanText = (s) => stripMarkdown(decodeEntities(s)).replace(/\s+/g, ' ').trim()
+
 // ---- Competências do LinkedIn: ler lista completa e aplicar mudanças aprovadas ----
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -79,7 +98,7 @@ async function sendToTab(tabId, msg, tries = 6) {
     try { const r = await chrome.tabs.sendMessage(tabId, msg); if (r) return r } catch { /* script ainda carregando */ }
     await sleep(1500)
   }
-  return { ok: false, error: 'a página não respondeu' }
+  return { ok: false, error: `a página não respondeu ao pedido “${msg?.type || 'desconhecido'}” — recarregue a página e tente de novo` }
 }
 
 async function skillsBase() {
@@ -451,7 +470,7 @@ async function indeedProfileApply(steps) {
     for (const st of (steps || []).slice(0, 5)) {
       if (!['titles', 'remote', 'salary'].includes(st?.action)) { results.push({ action: st?.action, ok: false, error: 'passo inválido' }); continue }
       const r = await sendToTab(tab.id, { type: 'indeedprofile:run', action: st.action, data: st.data }, 6)
-      results.push({ action: st.action, ...(r || { ok: false, error: 'a página não respondeu' }) })
+      results.push({ action: st.action, ...(r || { ok: false, error: `o Indeed não respondeu ao ajuste “${st.action}” — recarregue a página de preferências e tente de novo` }) })
       await goto(tab.id, 'https://profile.indeed.com/preferences')
     }
   } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
@@ -487,7 +506,7 @@ async function solidesApply(steps) {
       if (!/perfil\.vagas\.solides\.com\.br\/curriculo/.test(t.url || '')) return { ok: false, needsLogin: true, error: 'entre na sua conta Sólides no navegador', results }
       for (const st of list) {
         const r = await sendToTab(tab.id, { type: 'solidescv:run', action: st.action, data: st.data }, 6)
-        results.push({ id: st.id, action: st.action, ...(r || { ok: false, error: 'a página não respondeu' }) })
+        results.push({ id: st.id, action: st.action, ...(r || { ok: false, error: `a Sólides não respondeu à ação “${st.action}” — recarregue a página do currículo e tente de novo` }) })
       }
       const sv = await sendToTab(tab.id, { type: 'solidescv:run', action: 'savePage' }, 6)
       results.push({ id: `save-${aba}`, action: 'savePage', ...(sv || { ok: false }) })
@@ -520,7 +539,7 @@ async function setJobCv(url, file) {
 async function jobText(url) {
   if (!/^https:\/\/(www\.catho\.com\.br\/vagas|[a-z0-9-]+\.gupy\.io\/job)/.test(url || '')) return { error: 'plataforma sem leitura de vaga' }
   const html = await (await fetch(url, { credentials: 'omit' })).text()
-  const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/\s+/g, ' ')
+  const text = decodeEntities(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' '))
   const i = text.search(/Sobre a vaga|Descri[cç][aã]o da vaga|Responsabilidades/i)
   const j = text.search(/Denunciar esta vaga|Vagas similares/i)
   return { text: text.slice(i >= 0 ? i : 0, j > i ? j : undefined).slice(0, 8000) }
@@ -552,7 +571,7 @@ async function findCathoJobs(roles, modes, limit) {
       const html = await (await fetch(url, { credentials: 'omit' })).text()
       for (const m of html.matchAll(/<h2[^>]*>\s*<a[^>]*href="([^"]*\/vagas\/[^"/]+\/\d+\/?)"[^>]*>([\s\S]*?)<\/a>/g)) {
         const href = new URL(m[1], 'https://www.catho.com.br').href
-        const title = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+        const title = cleanText(m[2].replace(/<[^>]+>/g, ''))
         if (found.has(cvKey(href)) || applied.has(cvKey(href)) || !titleFits(title, role)) continue
         found.set(cvKey(href), { id: href, platform: 'catho', url: href, title, company: '', modes: all ? [] : modes, role, foundAt: new Date().toISOString() })
       }
@@ -582,7 +601,7 @@ async function findLinkedinJobs(roles, modes, limit) {
     const html = await (await fetch(url, { credentials: 'omit' })).text()
     for (const m of html.matchAll(/data-entity-urn="urn:li:jobPosting:(\d+)"[\s\S]*?<h3[^>]*>([\s\S]*?)<\/h3>[\s\S]*?<h4[^>]*>([\s\S]*?)<\/h4>/g)) {
       const href = `https://www.linkedin.com/jobs/view/${m[1]}/`
-      const clean = (x) => x.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+      const clean = (x) => cleanText(String(x || '').replace(/<[^>]+>/g, ''))
       const title = clean(m[2]), company = clean(m[3])
       if (found.has(cvKey(href)) || applied.has(cvKey(href)) || !titleFits(title, role)) continue
       found.set(cvKey(href), { id: href, platform: 'linkedin', url: href, title, company, modes: !modes?.length || modes.length >= 3 ? [] : modes, role, foundAt: new Date().toISOString() })

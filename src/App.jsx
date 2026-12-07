@@ -12,7 +12,9 @@ import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
 import InstallExtension from './InstallExtension'
 import { FIELDS } from './Generate'
-import { supabase, useStored, getLocal, deleteMyData } from './supabase'
+import { supabase, useStored, getLocal, setLocal, deleteMyData } from './supabase'
+import { adaptationFor } from './adaptation'
+import { cleanText, formatSavedAt } from './text'
 import { facts as answerFacts } from './AnswerPanel'
 import { exclusionList, excludedBy } from './exclusions'
 import { MODES, acceptedModes } from './workModes'
@@ -29,6 +31,7 @@ export default function App({ user, onSignOut }) {
   const [filters, setFilters] = useStored('er.filters', { role: '', city: '', mode: 'qualquer', salMin: '', easyApply: true })
   const [roles, setRoles] = useStored('er.roles', [])
   const [gen, setGen] = useStored('er.gen', null)
+  const [audit] = useStored('er.audit', {})
   const [prefs, setPrefs] = useStored('er.prefs', {
     name: '', roles: '', city: '', remote: 'sim', salMin: '', salMax: '', blocked: '', source: 'Currículo em anexo',
   })
@@ -90,10 +93,10 @@ export default function App({ user, onSignOut }) {
   const ready = resume.trim() || (prefs.linkedinUrl && prefs.linkedinHasHistory)
   if (!ready) return <Onboarding setResume={setResume} prefs={prefs} setPrefs={setPrefs} />
 
-  const progress = (p) => {
-    const done = p.steps.filter((_, i) => checks[`${p.id}.${i}`]).length
-    return Math.round((done / p.steps.length) * 100)
-  }
+  // Adaptação por plataforma: fonte única (ver src/adaptation.js). Com análise,
+  // o % é a nota da análise; sem ela, é o avanço do checklist — o mesmo número
+  // no Painel, no Plano por plataforma e na análise.
+  const adaptation = (p) => adaptationFor(p, checks, audit)
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
@@ -131,7 +134,7 @@ export default function App({ user, onSignOut }) {
       <main className="mx-auto max-w-6xl px-6 py-8">
         {tab === 'Painel' && (
           <>
-            <Dashboard progress={progress} apps={apps} skills={skills} setSkills={setSkills} ext={ext} prefs={prefs} setPrefs={setPrefs} resume={resume} goTo={setTab} />
+            <Dashboard adaptation={adaptation} apps={apps} skills={skills} setSkills={setSkills} ext={ext} prefs={prefs} setPrefs={setPrefs} resume={resume} goTo={setTab} />
             <div className="mt-10"><Search resume={resume} filters={filters} setFilters={setFilters} roles={roles} setRoles={setRoles} /></div>
           </>
         )}
@@ -139,7 +142,7 @@ export default function App({ user, onSignOut }) {
         {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} resume={resume} skills={skills} setSkills={setSkills} />}
         {tab === 'Plano por plataforma' && <>
           <ProfileAudit ext={ext} prefs={prefs} resume={resume} />
-          <details className="mt-8"><summary className="cursor-pointer text-sm text-slate-600">Checklist geral por plataforma</summary><div className="mt-4"><Plan checks={checks} setChecks={setChecks} progress={progress} /></div></details>
+          <details className="mt-8"><summary className="cursor-pointer text-sm text-slate-600">Checklist geral por plataforma</summary><div className="mt-4"><Plan checks={checks} setChecks={setChecks} adaptation={adaptation} /></div></details>
         </>}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
@@ -150,7 +153,7 @@ export default function App({ user, onSignOut }) {
   )
 }
 
-function Dashboard({ progress, apps, skills, setSkills, ext, prefs, setPrefs, resume, goTo }) {
+function Dashboard({ adaptation, apps, skills, setSkills, ext, prefs, setPrefs, resume, goTo }) {
   const [openId, setOpenId] = useState(null)
   const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
   // Status de login: só a extensão informa (ela lê a página de cada site no seu navegador).
@@ -178,6 +181,7 @@ function Dashboard({ progress, apps, skills, setSkills, ext, prefs, setPrefs, re
       ) : (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
           <p><strong className="text-slate-800">Instale a extensão Me Recruta</strong> para o painel detectar sozinho em quais plataformas você está logado e analisar seus perfis.</p>
+          <p className="text-xs text-slate-500">A extensão é opcional: sem ela você continua usando o painel, a fila, os currículos adaptados e o banco de respostas — só o envio automático precisa dela.</p>
           <InstallExtension />
         </div>
       )}
@@ -205,8 +209,9 @@ function Dashboard({ progress, apps, skills, setSkills, ext, prefs, setPrefs, re
                 </div>
                 <p className="mt-3 flex-1 text-sm text-slate-500">{p.focus}</p>
                 <div className="mt-4">
-                  <div className="mb-1 flex justify-between text-xs text-slate-500"><span>Perfil adaptado</span><span>{progress(p)}%</span></div>
-                  <div className="h-2 rounded-full bg-slate-100"><div className={`h-2 rounded-full ${p.color}`} style={{ width: `${progress(p)}%` }} /></div>
+                  <div className="mb-1 flex justify-between text-xs text-slate-500"><span>Perfil adaptado{adaptation(p).analyzed ? '' : ' (checklist)'}</span><span>{adaptation(p).percent}%</span></div>
+                  <div className="h-2 rounded-full bg-slate-100"><div className={`h-2 rounded-full ${p.color}`} style={{ width: `${adaptation(p).percent}%` }} /></div>
+                  <p className="mt-1 text-xs text-slate-400">{adaptation(p).detail}</p>
                 </div>
                 <span className="mt-4 text-sm font-medium text-sky-700">Ver o que melhorar →</span>
               </button>
@@ -238,14 +243,14 @@ function Stat({ label, value, warn }) {
   )
 }
 
-function Plan({ checks, setChecks, progress }) {
+function Plan({ checks, setChecks, adaptation }) {
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       {PLATFORMS.map((p) => (
         <section key={p.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold">{p.name}</h2>
-            <span className="text-sm text-slate-500">{progress(p)}%</span>
+            <span className="text-sm text-slate-500" title={adaptation(p).detail}>{adaptation(p).percent}%{adaptation(p).analyzed ? '' : ' (checklist)'}</span>
           </div>
           <ul className="space-y-2">
             {p.steps.map((s, i) => {
@@ -347,7 +352,7 @@ function Applications({ apps, setApps, excluded, ext }) {
   const empty = { platform: PLATFORMS[0].id, company: '', role: '', link: '', fit: '', status: STATUS[0] }
   const [copied, setCopied] = useState(false)
   const isBlocked = (c) => !!excludedBy(c, excluded)
-  const report = () => apps.map((a) => `${a.date} | ${a.company} | ${a.role} | ${PLATFORMS.find((p) => p.id === a.platform)?.name} | aderência ${a.fit || '-'}% | ${a.status}`).join('\n')
+  const report = () => apps.map((a) => `${a.date} | ${cleanText(a.company) || 'empresa não informada na vaga'} | ${cleanText(a.role)} | ${PLATFORMS.find((p) => p.id === a.platform)?.name} | aderência ${a.fit ? `${a.fit}%` : 'não analisada'} | ${a.status}`).join('\n')
   const copy = async () => { try { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* sem clipboard */ } }
   const [form, setForm] = useState(empty)
   const [filter, setFilter] = useState('todas')
@@ -383,7 +388,7 @@ function Applications({ apps, setApps, excluded, ext }) {
             {ext.jobs.slice(0, 50).map((j) => (
               <li key={j.url} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span className="min-w-0 flex-1">
-                  {/^https:\/\//.test(j.url) ? <a href={j.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 hover:underline">{String(j.title)}</a> : String(j.title)}
+                  {/^https:\/\//.test(j.url) ? <a href={j.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 hover:underline">{cleanText(j.title)}</a> : cleanText(j.title)}
                   <span className="ml-2 text-slate-400">{PLATFORMS.find((p) => p.id === j.platform)?.name}</span>
                 </span>
                 <span className="flex gap-2">
@@ -417,11 +422,11 @@ function Applications({ apps, setApps, excluded, ext }) {
               <tr key={a.id} className="border-t border-slate-100">
                 <td className="px-4 py-3">{a.date}</td>
                 <td className="px-4 py-3">{PLATFORMS.find((p) => p.id === a.platform)?.name}</td>
-                <td className="px-4 py-3">{a.company}</td>
+                <td className="px-4 py-3">{cleanText(a.company) || <span className="text-slate-400" title="A vaga não informava a empresa">não informada na vaga</span>}</td>
                 <td className="px-4 py-3">
-                  {a.link ? <a href={a.link} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{a.role}</a> : a.role}
+                  {a.link ? <a href={a.link} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{cleanText(a.role)}</a> : cleanText(a.role)}
                 </td>
-                <td className="px-4 py-3">{a.fit ? `${a.fit}%` : '–'}</td>
+                <td className="px-4 py-3">{a.fit ? `${a.fit}%` : <span className="text-slate-400" title="Esta candidatura ainda não teve a aderência calculada">não analisada</span>}</td>
                 <td className="px-4 py-3">
                   <select value={a.status} className="rounded border border-slate-200 px-2 py-1"
                     onChange={(e) => setApps((all) => all.map((x) => (x.id === a.id ? { ...x, status: e.target.value } : x)))}>
@@ -441,11 +446,29 @@ function Applications({ apps, setApps, excluded, ext }) {
 }
 
 function Resume({ resume, setResume, reset }) {
+  // O texto é salvo neste navegador a cada tecla (useStored) e sincronizado com
+  // a conta em até ~1s. O carimbo abaixo acaba com a dúvida "será que salvou?".
+  const [savedAt, setSavedAt] = useState(null)
+  const [savedNow, setSavedNow] = useState(false)
+  useEffect(() => {
+    if (!resume) return
+    const t = setTimeout(() => { setSavedAt(new Date()); setSavedNow(false) }, 900)
+    return () => clearTimeout(t)
+  }, [resume])
+  const saveNow = () => {
+    setLocal('er.resume', resume)
+    setSavedAt(new Date())
+    setSavedNow(true)
+  }
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Currículo base (fonte da verdade)</h2>
-        <button onClick={reset} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Anexar outro currículo</button>
+        <span className="flex items-center gap-2">
+          {savedAt && <span className="text-xs text-emerald-700">{formatSavedAt(savedAt)}{savedNow ? ' — salvo agora' : ' — salvo automaticamente'}</span>}
+          <button onClick={saveNow} disabled={!resume?.trim()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-50">Salvar agora</button>
+          <button onClick={reset} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Anexar outro currículo</button>
+        </span>
       </div>
       <p className="mb-3 text-sm text-slate-500">
         Cole aqui o texto do seu currículo. Toda adaptação de perfil parte dele — nada entra nos perfis que não esteja aqui

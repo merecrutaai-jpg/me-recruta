@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { supabase } from './supabase'
+import { cleanText } from './text'
 import { acceptedModes, modeLabel } from './workModes'
 
 // Mesma normalização da extensão (chave do banco de respostas).
@@ -57,7 +58,7 @@ export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onC
             const s = sug[q.id]
             return (
               <div key={q.id}>
-                <label className="mb-1 block font-medium text-slate-700" htmlFor={`a-${q.id}`}>{q.label}
+                <label className="mb-1 block font-medium text-slate-700" htmlFor={`a-${q.id}`}>{cleanText(q.label)}
                   {q.prefilled && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">o site já tinha preenchido “{q.prefilled}” (de uma candidatura antiga): confira</span>}
                   {q.idDoc && <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-xs font-medium text-rose-800">dado pessoal: só você responde, não é guardado</span>}
                   {!q.idDoc && q.sensitive && <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-800">dado pessoal: só você responde</span>}</label>

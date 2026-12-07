@@ -119,8 +119,9 @@ export default function Search({ resume, filters, setFilters, roles, setRoles })
           <input type="checkbox" className="h-4 w-4 accent-slate-900" checked={!!filters.easyApply} onChange={set('easyApply')} />
           Só candidatura simplificada (LinkedIn)</label>
         <div className="md:col-span-6">
-          <button disabled={!filters.role} onClick={() => setShown({ ...filters, terms })}
+          <button disabled={!filters.role} title={!filters.role ? 'Digite um cargo acima para ver as buscas.' : 'Mostrar as buscas para este cargo'} onClick={() => setShown({ ...filters, terms })}
             className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40">Mostrar buscas</button>
+          {!filters.role && <span className="ml-2 text-xs text-slate-500">Digite um cargo para ver as buscas.</span>}
         </div>
       </div>
 
