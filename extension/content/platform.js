@@ -185,6 +185,19 @@
       $('#sv').onclick = async () => { const n = await send({ type: 'job:save', job: captureJob() }); msg(n ? `Vaga salva (${n} no total).` : 'Erro ao salvar.') }
       const company = captureJob().company
       send({ type: 'company:excluded', company }).then((x) => { if (x) msg(`Atenção: “${x}” está na sua lista de não candidatar (empresa onde você já trabalhou ou que você excluiu).`) })
+      send({ type: 'profile:get' }).then((p) => {
+        const accepted = p?.workModes || []
+        if (!accepted.length || accepted.length === 3) return
+        const t = `${q('h1')?.textContent || ''} ${(q('main') || document.body).innerText.slice(0, 4000)}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        const found = []
+        if (/\b(hibrido|hibrida|hybrid|\d ?x por semana|dias presenciais)\b/.test(t)) found.push('hibrido')
+        else {
+          if (/\b(100% remoto|remoto|remota|home ?office|remote|teletrabalho)\b/.test(t)) found.push('remoto')
+          if (/\b(presencial|on-?site)\b/.test(t)) found.push('presencial')
+        }
+        const names = { remoto: 'remoto', hibrido: 'híbrido', presencial: 'presencial' }
+        if (found.length && !found.some((m) => accepted.includes(m))) msg(`Atenção: esta vaga parece ser ${found.map((m) => names[m]).join('/')} e você aceita só ${accepted.map((m) => names[m]).join(', ')}.`)
+      })
     }
   }
 

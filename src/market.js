@@ -1,3 +1,5 @@
+import { detectModes, modeFit, gupyMode, allModes } from './workModes'
+
 // Transforma os dados coletados pela extensão (Gupy JSON + HTML da Catho) em números por cargo.
 // Nada é estimado aqui: salário só entra quando a vaga divulga um valor.
 
@@ -76,15 +78,17 @@ export function relevantFor(title, term, cargo) {
 const topN = (items, n = 5) => Object.entries(items.reduce((acc, x) => { if (x) acc[x] = (acc[x] || 0) + 1; return acc }, {}))
   .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => ({ k, v }))
 
-export function summarize(raw, cargo) {
+export function summarize(raw, cargo, modes) {
   const rel = (j) => relevantFor(j.name, raw.term, cargo)
+  const filterModes = modes && modes.length && !allModes(modes)
   const gupyAll = (raw.gupy?.jobs || []).filter((j) => j.type !== 'vacancy_type_talent_pool')
-  const gupyJobs = gupyAll.filter(rel)
+  const gupyJobs = gupyAll.filter(rel).filter((j) => !filterModes || modes.includes(gupyMode(j.workplace)))
   const cathoParsed = parseCatho(raw.catho?.html)
-  const catho = { ...cathoParsed, jobs: cathoParsed.jobs.filter(rel) }
+  // Catho não informa a modalidade na lista: com filtro, só contam vagas que dizem a modalidade aceita.
+  const catho = { ...cathoParsed, jobs: cathoParsed.jobs.filter(rel).filter((j) => !filterModes || modeFit(detectModes(`${j.name} ${j.salaryText} ${j.city}`), modes) === 'ok') }
   // A Catho ordena por relevância e mostra ~20 por página. Se a 1ª página já traz vagas de outra área,
   // as do cargo acabaram ali (conta exata). Se todas são do cargo, vale o total da busca (pode haver mais).
-  const allRelevant = catho.jobs.length === cathoParsed.jobs.length
+  const allRelevant = !filterModes && catho.jobs.length === cathoParsed.jobs.length
   const cathoTotal = cathoParsed.total == null ? null : allRelevant ? cathoParsed.total : catho.jobs.length
   const cathoShare = allRelevant ? 1 : 0
   const gupyTotal = raw.gupy?.error ? null : gupyJobs.length

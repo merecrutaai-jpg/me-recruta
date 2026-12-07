@@ -4,6 +4,7 @@ import { summarize, chanceScore, brl } from './market'
 import { focusRole } from './linkedinAdvice'
 import { sameTitle } from './cathoPlan'
 import { exclusionList, excludedBy } from './exclusions'
+import { acceptedModes, allModes, modeLabel } from './workModes'
 import InstallExtension from './InstallExtension'
 
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
@@ -63,6 +64,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
   const [open, setOpen] = useState(null)
   const focus = focusRole(prefs)
   const excluded = exclusionList(prefs, resume).all
+  const modes = acceptedModes(prefs)
 
   const suggest = async () => {
     setErr(''); setBusy('Lendo seu currículo e sugerindo cargos…')
@@ -94,7 +96,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
     const raw = await ext.marketFetch(terms)
     if (!Array.isArray(raw)) { setErr('A extensão não respondeu. Recarregue a página e tente de novo.'); setBusy(''); return }
     const rawByTerm = Object.fromEntries(raw.map((r) => [r.term, r]))
-    const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).filter((t) => terms.includes(t)).map((t) => rawByTerm[t] && summarize(rawByTerm[t], r.cargo)))]))
+    const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).filter((t) => terms.includes(t)).map((t) => rawByTerm[t] && summarize(rawByTerm[t], r.cargo, modes)))]))
     setState((s) => ({ ...s, data, at: new Date().toISOString() }))
     setBusy('Calculando sua aderência a cada cargo…')
     try {
@@ -159,6 +161,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
           <div>
             <h2 className="text-lg font-semibold">Mercado para o seu currículo</h2>
             <p className="text-sm text-slate-500">Vagas abertas hoje na Gupy e na Catho, salários divulgados pelas empresas e a sua aderência a cada cargo.</p>
+            {!allModes(modes) && <p className="mt-1 text-xs font-medium text-sky-700">Só vagas {modeLabel(modes).toLowerCase()} (Configurações). Na Catho, contam as vagas que informam a modalidade no anúncio.</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <button disabled={!!busy} onClick={suggest} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50">

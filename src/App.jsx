@@ -12,6 +12,7 @@ import InstallExtension from './InstallExtension'
 import { FIELDS } from './Generate'
 import { useStored, getLocal, deleteMyData } from './supabase'
 import { exclusionList, excludedBy } from './exclusions'
+import { MODES, acceptedModes } from './workModes'
 
 const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
 
@@ -46,7 +47,7 @@ export default function App({ user, onSignOut }) {
         }
       }
     }
-    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all })
+    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ext.installed, gen, prefs, skills.confirmed, resume])
 
@@ -458,8 +459,23 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
         <RoleChips prefs={prefs} setPrefs={setPrefs} />
         {L({ label: 'Perfil do LinkedIn', wide: true, children: <input className={f} placeholder="https://www.linkedin.com/in/seu-nome" value={prefs.linkedinUrl || ''} onChange={set('linkedinUrl')} /> })}
         {L({ label: 'Cidade para vaga presencial', children: <input className={f} placeholder="Cidade/UF" value={prefs.city} onChange={set('city')} /> })}
-        {L({ label: 'Aceita remoto?', children: (
-          <select className={f} value={prefs.remote} onChange={set('remote')}><option>sim</option><option>não</option></select>) })}
+        <div className="text-sm">
+          <span className="mb-1 block font-medium text-slate-600">Modalidades que aceito</span>
+          <div className="flex flex-wrap gap-2">
+            {MODES.map((m) => {
+              const cur = acceptedModes(prefs), on = cur.includes(m.id)
+              return (
+                <label key={m.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 ${on ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300'}`}>
+                  <input type="checkbox" className="sr-only" checked={on} onChange={() => {
+                    const next = on ? cur.filter((x) => x !== m.id) : [...cur, m.id]
+                    if (next.length) setPrefs((p) => ({ ...p, workModes: MODES.map((x) => x.id).filter((x) => next.includes(x)), remote: next.includes('remoto') ? 'sim' : 'não' }))
+                  }} />{m.label}
+                </label>
+              )
+            })}
+          </div>
+          <span className="mt-1 block text-xs text-slate-400">Vagas de outras modalidades ficam de fora da análise e das candidaturas.</span>
+        </div>
         {L({ label: 'Pretensão mínima (R$)', children: <input type="number" className={f} value={prefs.salMin} onChange={set('salMin')} /> })}
         {L({ label: 'Pretensão máxima (R$)', children: <input type="number" className={f} value={prefs.salMax} onChange={set('salMax')} /> })}
         {L({ label: 'Empresas excluídas (separe por vírgula)', wide: true, children: <textarea rows={2} className={f} placeholder="ou deixe vazio" value={prefs.blocked} onChange={set('blocked')} /> })}
