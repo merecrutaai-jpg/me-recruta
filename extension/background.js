@@ -258,7 +258,16 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
           const [{ result: head } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => `${document.querySelector('h1')?.innerText || ''}\n${(document.querySelector('main') || document.body).innerText.slice(0, 5000)}` }).catch(() => [{}])
           const ex2 = head ? await excludedCompany(head.split('\n').slice(0, 12).join(' ')) : ''
           if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
-          else {
+          else if (it.platform === 'indeed') {
+            // Indeed: o formulário fica em smartapply.indeed.com; vaga sem esse botão = candidatura no site da empresa.
+            const [{ result: href } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.querySelector('[data-testid=viewjob-indeed-apply]')?.href || '' }).catch(() => [{}])
+            if (!/^https:\/\/smartapply\.indeed\.com\//.test(href || '')) r = { ok: false, skipped: true, error: 'vaga sem candidatura pelo Indeed (candidatura no site da empresa)' }
+            else {
+              await chrome.tabs.update(tab.id, { url: href }); await waitTabComplete(tab.id); await sleep(3000)
+              const cv = (await get('cvByUrl', {}))[cvKey(it.url)] || profile?.resumeFile || null
+              r = await sendToTab(tab.id, { type: 'indeedapply:run', answers: { byId: it.answers || {}, bank: profile?.answerBank || {} }, cv }, 8)
+            }
+          } else {
             const cv = (await get('cvByUrl', {}))[cvKey(it.url)] || profile?.resumeFile || null
             r = await sendToTab(tab.id, { type: APPLY_MSG[it.platform], answers: { byId: it.answers || {}, bank: profile?.answerBank || {} }, cv }, 8)
           }
@@ -370,7 +379,38 @@ async function findLinkedinJobs(roles, modes, limit) {
   }
   return [...found.values()]
 }
-const FINDERS = { catho: findCathoJobs, linkedin: findLinkedinJobs }
+// Indeed bloqueia busca direta (403): abre a página de resultados numa aba em segundo plano e lê os cartões.
+async function findIndeedJobs(roles, modes, limit) {
+  const remoteOnly = modes?.length === 1 && modes[0] === 'remoto'
+  const applied = new Set((await get('jobs', [])).filter((j) => j.appliedAt).map((j) => cvKey(j.url)))
+  const found = new Map()
+  for (const role of roles) {
+    const url = `https://br.indeed.com/jobs?q=${encodeURIComponent(role)}${remoteOnly ? '&l=Remoto' : ''}&sc=0kf%3Aattr%28DSQF7%29%3B`
+    const tab = await chrome.tabs.create({ url, active: false })
+    try {
+      await waitTabComplete(tab.id); await sleep(3000)
+      const [{ result: cards = [] } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
+        const seen = new Set(); const out = []
+        for (const a of document.querySelectorAll('[data-jk]')) {
+          const jk = a.getAttribute('data-jk'); if (!jk || seen.has(jk)) continue; seen.add(jk)
+          const card = a.closest('li, .job_seen_beacon, td') || a
+          out.push({ jk, title: (card.querySelector('h2, [id^=jobTitle]')?.innerText || a.innerText || '').trim(), company: (card.querySelector('[data-testid=company-name]')?.innerText || '').trim(), text: card.innerText.slice(0, 400) })
+        }
+        return out
+      } }).catch(() => [{}])
+      for (const c of cards) {
+        const href = `https://br.indeed.com/viewjob?jk=${c.jk}`
+        if (found.has(href) || applied.has(href) || !titleFits(c.title, role)) continue
+        if (remoteOnly && !/home office|remoto|remote/i.test(c.text)) continue
+        found.set(href, { id: href, platform: 'indeed', url: href, title: c.title, company: c.company, modes: remoteOnly ? ['remoto'] : [], role, foundAt: new Date().toISOString() })
+      }
+    } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+    await sleep(2000)
+    if (found.size >= limit) break
+  }
+  return [...found.values()]
+}
+const FINDERS = { catho: findCathoJobs, linkedin: findLinkedinJobs, indeed: findIndeedJobs }
 
 async function runDaily(force = false) {
   const profile = await get('profile', null)

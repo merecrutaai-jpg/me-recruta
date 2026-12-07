@@ -60,7 +60,13 @@ export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onC
                 <label className="mb-1 block font-medium text-slate-700" htmlFor={`a-${q.id}`}>{q.label}
                   {q.idDoc && <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-xs font-medium text-rose-800">dado pessoal: só você responde, não é guardado</span>}
                   {!q.idDoc && q.sensitive && <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-800">dado pessoal: só você responde</span>}</label>
-                {q.options?.length ? (
+                {q.kind === 'multipla' && q.options?.length ? (
+                  <div className="flex flex-wrap gap-2">{q.options.map((o) => {
+                    const cur = String(ans[q.id] || '').split(/\s*;\s*/).filter(Boolean), on = cur.includes(o)
+                    return <label key={o} className={`flex items-center gap-1 rounded border px-2 py-1 ${on ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300'}`}>
+                      <input type="checkbox" className="sr-only" checked={on} onChange={() => setAns({ ...ans, [q.id]: (on ? cur.filter((x) => x !== o) : [...cur, o]).join('; ') })} />{o}</label>
+                  })}</div>
+                ) : q.options?.length ? (
                   <select id={`a-${q.id}`} value={ans[q.id]} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2">
                     <option value="">Escolha…</option>{q.options.map((o) => <option key={o}>{o}</option>)}
                   </select>
