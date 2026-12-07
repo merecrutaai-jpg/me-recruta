@@ -82,7 +82,7 @@ export function termsMissing(label, resume) {
   return miss.length === new Set(cand).size ? miss : []
 }
 const pick = (q, re) => (q.options || []).find((o) => re.test(o))
-const salaryRange = (t) => { const m = String(t || '').match(/R\$\s*([\d.]+)(?:,\d+)?\s*[–-]\s*R?\$?\s*([\d.]+)/); if (!m) return 0; const a = +m[1].replace(/\./g, ''), b = +m[2].replace(/\./g, ''); return a && b ? Math.round((a + b) / 2 / 100) * 100 : 0 }
+const salaryRange = (t) => { const m = String(t || '').match(/R\$\s*([\d.]+)(?:,\d+)?\s*(?:[–-]|a|at[ée])\s*R?\$?\s*([\d.]+)/i); if (!m) return null; const a = +m[1].replace(/\./g, ''), b = +m[2].replace(/\./g, ''); return a && b ? { min: Math.min(a, b), max: Math.max(a, b) } : null }
 
 // Regras fixas (sem IA). Devolve {resposta, origem, motivo} ou null para a IA responder.
 export function ruleAnswer(q, { resume, prefs, job }) {
@@ -90,10 +90,16 @@ export function ruleAnswer(q, { resume, prefs, job }) {
   if (ID_DOC_Q.test(label)) return { resposta: '', origem: 'regra', motivo: 'documento pessoal: o Me Recruta nunca preenche' }
   if (DEMO.test(label)) { const o = pick(q, PREFER_NOT); return o ? { resposta: o, origem: 'regra', motivo: 'dado pessoal: escolhida a opção de não informar' } : { resposta: '', origem: 'regra', motivo: 'dado pessoal sem opção "prefiro não informar"' } }
   if (SALARY_Q.test(label)) {
-    const num = +String(prefs?.salMin || '').replace(/\D/g, '') || 0
+    // Faixa da pessoa: mínimo que aceita e pretensão ideal (Configurações). Com faixa anunciada na
+    // vaga, responde o topo da faixa da vaga dentro da faixa da pessoa; sem faixa, o meio da faixa dela.
+    const num = (v) => +String(v || '').replace(/\D/g, '') || 0
+    const lo = num(prefs?.salMin), hi = num(prefs?.salMax) || lo
     const numeric = q.kind === 'numero'
-    if (num) return { resposta: numeric ? String(num) : `R$ ${num.toLocaleString('pt-BR')}`, origem: 'regra', motivo: 'pretensão das Configurações' }
-    const mid = salaryRange(job)
+    const fmt = (v) => (numeric ? String(v) : `R$ ${v.toLocaleString('pt-BR')}`)
+    const range = salaryRange(job, true)
+    if (lo && range) { const v = range.min > (hi || 0) && hi ? range.min : Math.min(Math.max(range.max, lo), hi || range.max); return { resposta: fmt(v), origem: 'regra', motivo: `faixa da vaga R$ ${range.min.toLocaleString('pt-BR')}–${range.max.toLocaleString('pt-BR')} dentro da sua faixa (Configurações)` } }
+    if (lo) { if (!numeric && !q.options?.length) { const txt = hi > lo ? `Entre R$ ${lo.toLocaleString('pt-BR')} e R$ ${hi.toLocaleString('pt-BR')}` : fmt(lo); return { resposta: q.max && txt.length > q.max ? (hi > lo ? `${lo.toLocaleString('pt-BR')} a ${hi.toLocaleString('pt-BR')}` : String(lo)).slice(0, q.max) : txt, origem: 'regra', motivo: 'sua faixa salarial (Configurações)' } } if (numeric) { const v = Math.round((lo + hi) / 2 / 100) * 100; return { resposta: String(v), origem: 'regra', motivo: 'meio da sua faixa salarial (Configurações)' } } }
+    const mid = range ? Math.round((range.min + range.max) / 2 / 100) * 100 : 0
     if (numeric) return mid ? { resposta: String(mid), origem: 'regra', motivo: 'meio da faixa anunciada na vaga (sem pretensão nas Configurações)' } : { resposta: '', origem: 'regra', motivo: 'campo numérico de salário sem pretensão nas Configurações' }
     if (q.options?.length) return null
     return { resposta: prefs?.salaryText || 'A combinar', origem: 'regra', motivo: 'pretensão “a combinar” (Configurações)' }
