@@ -231,6 +231,53 @@ async function profileFull(platform) {
   return { platform, error: 'leitura completa ainda não disponível para esta plataforma' }
 }
 
+// ---- Candidatura automática (fila). Hoje: Catho ("Quero me candidatar" da própria vaga). ----
+// item: { id, platform, url, title, company, modes? }  — modes = modalidades da vaga, se conhecidas.
+const APPLY_URL = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/ }
+async function applyJobs(items) {
+  const job = { running: true, total: items.length, done: 0, current: '', results: [], startedAt: new Date().toISOString() }
+  await set({ applyJob: job })
+  const profile = await get('profile', null)
+  const accepted = profile?.workModes || []
+  try {
+    for (const it of items) {
+      job.current = `${it.title}${it.company ? ` — ${it.company}` : ''}`
+      await set({ applyJob: { ...job } })
+      let r
+      const excluded = await excludedCompany(`${it.company || ''}`)
+      if (!APPLY_URL[it.platform]?.test(it.url || '')) r = { ok: false, skipped: true, error: 'plataforma ainda sem candidatura automática' }
+      else if (excluded) r = { ok: false, skipped: true, error: `não candidatar: ${excluded}` }
+      else if (accepted.length && accepted.length < 3 && Array.isArray(it.modes) && it.modes.length && !it.modes.some((m) => accepted.includes(m))) r = { ok: false, skipped: true, error: 'modalidade não aceita' }
+      else {
+        const tab = await chrome.tabs.create({ url: it.url, active: false })
+        try {
+          await waitTabComplete(tab.id); await sleep(2500)
+          // Confere a empresa/modalidade pelo texto da página antes de clicar.
+          const [{ result: head } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => `${document.querySelector('h1')?.innerText || ''}\n${(document.querySelector('main') || document.body).innerText.slice(0, 5000)}` }).catch(() => [{}])
+          const ex2 = head ? await excludedCompany(head.split('\n').slice(0, 12).join(' ')) : ''
+          if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
+          else r = await sendToTab(tab.id, { type: 'cathoapply:run' }, 8)
+        } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+      }
+      job.done += 1
+      job.results.push({ id: it.id, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
+      await set({ applyJob: { ...job } })
+      if (r?.ok) {
+        const jobs = await get('jobs', [])
+        const i = jobs.findIndex((j) => j.url === it.url)
+        const entry = { platform: it.platform, title: it.title, url: it.url, company: it.company, appliedAt: new Date().toISOString(), savedAt: new Date().toISOString() }
+        if (i >= 0) jobs[i] = { ...jobs[i], ...entry }; else jobs.unshift(entry)
+        await set({ jobs: jobs.slice(0, 500) })
+      }
+      await sleep(4000 + Math.random() * 3000) // ritmo humano
+    }
+  } finally {
+    job.running = false; job.current = ''; job.finishedAt = new Date().toISOString()
+    await set({ applyJob: { ...job } })
+  }
+  return job
+}
+
 // ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
 const GUPY_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'on-site' }
 const CATHO_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'presential' }
@@ -338,6 +385,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { ok: true }
       }
       case 'cathojob:get': return get('cathoJob', null)
+      case 'apply:run': {
+        const cur = await get('applyJob', null)
+        if (cur?.running) return { ok: false, error: 'já existe uma fila em andamento' }
+        applyJobs(msg.items || [])
+        return { ok: true }
+      }
+      case 'applyjob:get': return get('applyJob', null)
       case 'profile:set': await set({ profile: msg.profile, profileAt: new Date().toISOString() }); return true
       case 'profile:get': return get('profile', null)
       case 'job:save': {

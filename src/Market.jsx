@@ -5,6 +5,7 @@ import { focusRole } from './linkedinAdvice'
 import { sameTitle } from './cathoPlan'
 import { exclusionList, excludedBy } from './exclusions'
 import { acceptedModes, allModes, modeLabel } from './workModes'
+import { QUEUE_KEY, queueItem } from './ApplyQueue'
 import InstallExtension from './InstallExtension'
 
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
@@ -65,6 +66,8 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
   const focus = focusRole(prefs)
   const excluded = exclusionList(prefs, resume).all
   const modes = acceptedModes(prefs)
+  const [queue, setQueue] = useStored(QUEUE_KEY, [])
+  const enqueue = (j) => setQueue((q) => (q.some((x) => x.id === queueItem(j).id) ? q : [queueItem({ ...j, title: j.name, modes: allModes(modes) ? [] : modes }), ...q]))
 
   const suggest = async () => {
     setErr(''); setBusy('Lendo seu currículo e sugerindo cargos…')
@@ -262,6 +265,9 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                                 {(r.d?.recent || []).map((j) => (
                                   <li key={j.url} className={excludedBy(j.company, excluded) ? 'opacity-50' : ''}><a href={j.url} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{j.name}</a>
                                     {excludedBy(j.company, excluded) && <span className="ml-1 rounded bg-slate-200 px-1 text-xs text-slate-600">não candidatar: {excludedBy(j.company, excluded)}</span>}
+                                    {!excludedBy(j.company, excluded) && j.source === 'Catho' && (queue.some((x) => x.id === queueItem(j).id)
+                                      ? <span className="ml-1 text-xs text-emerald-700">na fila</span>
+                                      : <button onClick={() => enqueue(j)} className="ml-1 rounded border border-slate-300 px-1.5 text-xs text-slate-700 hover:bg-slate-100">Candidatar</button>)}
                                     <span className="text-xs text-slate-400"> · {j.source}{j.company ? ` · ${j.company}` : ''}{j.place ? ` · ${j.place}` : ''}{j.salaryText ? ` · ${j.salaryText}` : ''}</span></li>
                                 ))}
                               </ul>

@@ -5,6 +5,7 @@ import Onboarding from './Onboarding'
 import Search from './Search'
 import Market from './Market'
 import ReconcileWatcher from './ReconcilePanel'
+import ApplyQueue from './ApplyQueue'
 import PlatformDetail from './PlatformDetail'
 import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
@@ -113,7 +114,7 @@ export default function App({ user, onSignOut }) {
         {tab === 'Plano por plataforma' && <Plan checks={checks} setChecks={setChecks} progress={progress} />}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
-        {tab === 'Candidaturas' && <Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} />}
+        {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} apps={apps} setApps={setApps} resume={resume} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
         {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}
       </main>
     </div>
