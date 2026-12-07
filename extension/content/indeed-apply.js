@@ -102,14 +102,31 @@
       const missing = []
       for (const q of qs) { const a = answerFor(q, answers); if (a == null || !fill(q, a)) missing.push(q); else asked.push(q.id) }
       if (missing.length) return { ok: false, needs: 'questionario', questions: qs.map(({ el, ...q }) => q), missing: missing.map((q) => q.id) }
-      const submit = btn(/^(enviar sua candidatura|enviar candidatura|submit your application|submit application)$/i)
+      let submit = btn(/^(enviar sua candidatura|enviar candidatura|submit your application|submit application)$/i) || document.querySelector('[data-testid=submit-application-button]')
       if (submit && dryRun) return { ok: false, dry: true, wouldSubmit: true }
+      if (submit && submit.disabled) {
+        // Botão desabilitado: ou a revisão ainda está carregando, ou o Indeed pediu "Não sou um robô".
+        for (let i = 0; i < 30 && submit.disabled; i++) await sleep(500)
+        if (submit.disabled) {
+          const captcha = document.querySelector('[data-testid=captcha] iframe, iframe[title*="captcha" i], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]')
+          return captcha
+            ? { ok: false, needs: 'verificacao', error: 'o Indeed pediu a verificação “Não sou um robô”; o Me Recruta não resolve verificações. Abra a vaga, marque a caixa e envie.' }
+            : { ok: false, error: 'o botão de enviar do Indeed ficou desabilitado' }
+        }
+      }
       if (submit) {
         submit.click()
         for (let i = 0; i < 40; i++) { await sleep(400); const t = main().innerText; if (SENT.test(t)) return { ok: true, evidence: (t.match(SENT) || [])[0], answered: asked.length > 0, uploaded } }
         return { ok: false, error: 'enviei, mas o Indeed não confirmou' }
       }
-      const next = btn(/^(continuar|continue|revisar sua candidatura|review your application|pr[oó]ximo|next)$/i)
+      let next = btn(/^(continuar|continue|revisar sua candidatura|review your application|pr[oó]ximo|next)$/i) || main().querySelector('[data-testid*="continue" i]:not([disabled]), button[type=submit]:not([disabled])')
+      // Telas de carregamento ("Preparando a avaliação"): espera os botões aparecerem.
+      for (let i = 0; i < 30 && !next && !SENT.test(main().innerText); i++) {
+        await sleep(500)
+        if (document.querySelector('[data-testid=submit-application-button]')) break
+        next = btn(/^(continuar|continue|revisar sua candidatura|review your application|pr[oó]ximo|next)$/i) || main().querySelector('[data-testid*="continue" i]:not([disabled]), button[type=submit]:not([disabled])')
+      }
+      if (!next && (document.querySelector('[data-testid=submit-application-button]') || SENT.test(main().innerText))) continue
       if (!next) return { ok: false, error: 'não achei o botão para continuar no formulário do Indeed' }
       const before = location.pathname + main().innerText.slice(0, 200)
       next.click()

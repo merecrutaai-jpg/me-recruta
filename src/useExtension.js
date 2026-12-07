@@ -11,6 +11,7 @@ export default function useExtension() {
   const [cathoJob, setCathoJob] = useState(null)
   const [applyJob, setApplyJob] = useState(null)
   const pending = useRef(new Map())
+  const askHandler = useRef(null)
   const seq = useRef(0)
 
   const request = useCallback((type, payload) => new Promise((resolve) => {
@@ -41,6 +42,11 @@ export default function useExtension() {
       } else if (m.type === 'reply') {
         const r = pending.current.get(m.reqId)
         if (r) { pending.current.delete(m.reqId); r(m.data) }
+      } else if (m.type === 'ask') {
+        const h = askHandler.current
+        Promise.resolve(h ? h(m.kind, m.payload) : { error: 'o app ainda não está pronto (faça login no Me Recruta)' })
+          .catch((err) => ({ error: String(err?.message || err) }))
+          .then((data) => window.postMessage({ source: 'er-app', type: 'ask-reply', reqId: m.reqId, data }, window.location.origin))
       } else if (m.type === 'changed') {
         refresh()
       }
@@ -52,6 +58,10 @@ export default function useExtension() {
 
   return {
     installed, version, status, jobs, snapshots, refresh,
+    setAskHandler: (fn) => { askHandler.current = fn },
+    applyPause: () => request('apply:pause'),
+    applyResume: () => request('apply:resume'),
+    applyStop: () => request('apply:stop'),
     fetchProfile: (platform) => request('profile:fetch', { platform }),
     skillsJob,
     readSkills: () => request('skills:read'),

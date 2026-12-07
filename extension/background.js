@@ -235,50 +235,114 @@ async function profileFull(platform) {
 // item: { id, platform, url, title, company, modes? }  — modes = modalidades da vaga, se conhecidas.
 const APPLY_URL = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/viewjob\?jk=[a-z0-9]+$/i }
 const APPLY_MSG = { catho: 'cathoapply:run', linkedin: 'liapply:run', indeed: 'indeedapply:run' }
-async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
-  const job = { running: true, total: items.length, done: 0, current: '', results: [], source, startedAt: new Date().toISOString() }
-  await set({ applyJob: job })
+// ---- Fila de candidaturas: roda até o fim; pode pausar, continuar e parar ----
+// Controle em chrome.storage: applyCtl = 'run' | 'pause' | 'stop'. Itens restantes ficam em
+// applyJob.pending, então a fila continua mesmo se o Chrome reiniciar o service worker.
+async function waitCtl(job) {
+  for (;;) {
+    const ctl = await get('applyCtl', 'run')
+    if (ctl === 'stop') return 'stop'
+    if (ctl !== 'pause') { if (job.paused) { job.paused = false; await set({ applyJob: { ...job } }) } return 'run' }
+    if (!job.paused) { job.paused = true; job.current = ''; await set({ applyJob: { ...job } }) }
+    await sleep(1500)
+  }
+}
+
+// Pede ao app (aba do Me Recruta, logada) para responder perguntas com a IA.
+const APP_URLS = ['https://me-recruta.pages.dev/*', 'http://localhost/*', 'http://127.0.0.1/*']
+let appTabCreated = null
+async function askApp(kind, payload) {
+  let [tab] = await chrome.tabs.query({ url: APP_URLS })
+  if (!tab) {
+    tab = await chrome.tabs.create({ url: 'https://me-recruta.pages.dev/', active: false })
+    appTabCreated = tab.id
+    await waitTabComplete(tab.id); await sleep(6000) // o app carrega a sessão e o currículo
+  }
+  for (let i = 0; i < 4; i++) {
+    try { const r = await chrome.tabs.sendMessage(tab.id, { type: 'app:ask', kind, payload }); if (r && !/não está pronto/.test(r.error || '')) return r } catch { /* ponte ainda carregando */ }
+    await sleep(3000)
+  }
+  return { error: 'o app do Me Recruta não respondeu (está logado?)' }
+}
+async function closeAppTab() { if (appTabCreated) { try { await chrome.tabs.remove(appTabCreated) } catch { /* */ } appTabCreated = null } }
+
+async function runItem(it, profile, accepted) {
+  let r, head = ''
+  const excluded = await excludedCompany(`${it.company || ''}`)
+  if (!APPLY_URL[it.platform]?.test(it.url || '')) r = { ok: false, skipped: true, error: 'plataforma ainda sem candidatura automática' }
+  else if (excluded) r = { ok: false, skipped: true, error: `não candidatar: ${excluded}` }
+  else if (accepted.length && accepted.length < 3 && Array.isArray(it.modes) && it.modes.length && !it.modes.some((m) => accepted.includes(m))) r = { ok: false, skipped: true, error: 'modalidade não aceita' }
+  else {
+    const tab = await chrome.tabs.create({ url: it.url, active: false })
+    try {
+  await waitTabComplete(tab.id); await sleep(2500)
+  // Confere a empresa/modalidade pelo texto da página antes de clicar.
+  ;[{ result: head = '' } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => `${document.querySelector('h1')?.innerText || ''}\n${(document.querySelector('main') || document.body).innerText.slice(0, 5000)}` }).catch(() => [{}])
+  const ex2 = head ? await excludedCompany(head.split('\n').slice(0, 12).join(' ')) : ''
+  const pageModes = head ? pageWorkModes(head.slice(0, 900)) : []
+  if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
+  else if (accepted.length && accepted.length < 3 && pageModes.length && !pageModes.some((m) => accepted.includes(m))) r = { ok: false, skipped: true, error: `modalidade não aceita (${pageModes.join('/')} na página da vaga)` }
+  else if (it.platform === 'indeed') {
+    // Indeed: o formulário fica em smartapply.indeed.com; vaga sem esse botão = candidatura no site da empresa.
+    const [{ result: href } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.querySelector('[data-testid=viewjob-indeed-apply]')?.href || '' }).catch(() => [{}])
+    if (!/^https:\/\/smartapply\.indeed\.com\//.test(href || '')) r = { ok: false, skipped: true, error: 'vaga sem candidatura pelo Indeed (candidatura no site da empresa)' }
+    else {
+      await chrome.tabs.update(tab.id, { url: href }); await waitTabComplete(tab.id); await sleep(3000)
+      const cv = (await get('cvByUrl', {}))[cvKey(it.url)] || profile?.resumeFile || null
+      r = await sendToTab(tab.id, { type: 'indeedapply:run', answers: { byId: it.answers || {}, bank: profile?.answerBank || {} }, cv }, 8)
+    }
+  } else {
+    const cv = (await get('cvByUrl', {}))[cvKey(it.url)] || profile?.resumeFile || null
+    r = await sendToTab(tab.id, { type: APPLY_MSG[it.platform], answers: { byId: it.answers || {}, bank: profile?.answerBank || {} }, cv }, 8)
+  }
+    } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+  }
+  if (r && head) r.jobText = head.slice(0, 3000)
+  return r
+}
+
+let loopAlive = false // some quando o Chrome reinicia o service worker
+async function applyJobs(items, { maxOk = Infinity, source = 'manual', resume = null } = {}) {
+  loopAlive = true
+  const job = resume || { running: true, total: items.length, done: 0, current: '', results: [], source, startedAt: new Date().toISOString() }
+  job.running = true; job.paused = false; job.pending = items; job.maxOk = maxOk
+  if (!resume) await set({ applyCtl: 'run' })
+  await set({ applyJob: { ...job } })
   const profile = await get('profile', null)
-  let okCount = 0
+  let okCount = job.okCount || 0
   const accepted = profile?.workModes || []
   try {
-    for (const it of items) {
+    for (let k = 0; k < items.length; k++) {
+      if ((await waitCtl(job)) === 'stop') { job.stopped = true; break }
+      const it = items[k]
       job.current = `${it.title}${it.company ? ` — ${it.company}` : ''}`
+      job.pending = items.slice(k)
       await set({ applyJob: { ...job } })
-      let r
-      const excluded = await excludedCompany(`${it.company || ''}`)
-      if (!APPLY_URL[it.platform]?.test(it.url || '')) r = { ok: false, skipped: true, error: 'plataforma ainda sem candidatura automática' }
-      else if (excluded) r = { ok: false, skipped: true, error: `não candidatar: ${excluded}` }
-      else if (accepted.length && accepted.length < 3 && Array.isArray(it.modes) && it.modes.length && !it.modes.some((m) => accepted.includes(m))) r = { ok: false, skipped: true, error: 'modalidade não aceita' }
-      else {
-        const tab = await chrome.tabs.create({ url: it.url, active: false })
-        try {
-          await waitTabComplete(tab.id); await sleep(2500)
-          // Confere a empresa/modalidade pelo texto da página antes de clicar.
-          const [{ result: head } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => `${document.querySelector('h1')?.innerText || ''}\n${(document.querySelector('main') || document.body).innerText.slice(0, 5000)}` }).catch(() => [{}])
-          const ex2 = head ? await excludedCompany(head.split('\n').slice(0, 12).join(' ')) : ''
-          const pageModes = head ? pageWorkModes(head.slice(0, 900)) : []
-          if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
-          else if (accepted.length && accepted.length < 3 && pageModes.length && !pageModes.some((m) => accepted.includes(m))) r = { ok: false, skipped: true, error: `modalidade não aceita (${pageModes.join('/')} na página da vaga)` }
-          else if (it.platform === 'indeed') {
-            // Indeed: o formulário fica em smartapply.indeed.com; vaga sem esse botão = candidatura no site da empresa.
-            const [{ result: href } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.querySelector('[data-testid=viewjob-indeed-apply]')?.href || '' }).catch(() => [{}])
-            if (!/^https:\/\/smartapply\.indeed\.com\//.test(href || '')) r = { ok: false, skipped: true, error: 'vaga sem candidatura pelo Indeed (candidatura no site da empresa)' }
-            else {
-              await chrome.tabs.update(tab.id, { url: href }); await waitTabComplete(tab.id); await sleep(3000)
-              const cv = (await get('cvByUrl', {}))[cvKey(it.url)] || profile?.resumeFile || null
-              r = await sendToTab(tab.id, { type: 'indeedapply:run', answers: { byId: it.answers || {}, bank: profile?.answerBank || {} }, cv }, 8)
-            }
-          } else {
-            const cv = (await get('cvByUrl', {}))[cvKey(it.url)] || profile?.resumeFile || null
-            r = await sendToTab(tab.id, { type: APPLY_MSG[it.platform], answers: { byId: it.answers || {}, bank: profile?.answerBank || {} }, cv }, 8)
-          }
-        } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+      let r = await runItem(it, profile, accepted)
+      // Questionário: a IA responde (regras fixas + currículo) e a candidatura é refeita sozinha.
+      let autoAnswers = []
+      if (r?.needs === 'questionario' && r.questions?.length && !r.unknownFormat) {
+        job.current = `${it.title} — respondendo o questionário com a IA`
+        await set({ applyJob: { ...job } })
+        const qs = r.questions.filter((q) => !(it.answers || {})[q.id])
+        const res = qs.length ? await askApp('answers', { job: `${it.title} ${it.company || ''}\n${r.jobText || it.jobText || ''}`, questions: qs }) : { respostas: [] }
+        autoAnswers = res?.respostas || []
+        const byId = { ...(it.answers || {}) }
+        for (const a of autoAnswers) if (a.resposta) byId[a.id] = a.resposta
+        const still = r.questions.filter((q) => !byId[q.id])
+        if (res?.error) r = { ...r, error: `não consegui gerar as respostas: ${res.error}` }
+        else if (still.length) r = { ...r, error: `sem resposta verdadeira para: ${still.map((q) => `“${q.label}” (${(autoAnswers.find((a) => a.id === q.id) || {}).motivo || 'sem resposta'})`).join('; ')}` }
+        else {
+          await sleep(2000)
+          r = await runItem({ ...it, answers: byId }, profile, accepted)
+          if (r?.needs === 'questionario') r = { ...r, error: 'o formulário pediu mais perguntas depois das respostas' }
+        }
       }
       job.done += 1
-      job.results.push({ id: it.id, platform: it.platform, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
+      job.results.push({ id: it.id, platform: it.platform, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, autoAnswers: autoAnswers.map((a) => ({ label: a.label, resposta: a.resposta, motivo: a.motivo })), error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
+      job.pending = items.slice(k + 1)
+      if (r?.ok && !r.already) { okCount++; job.okCount = okCount; await bumpLog(it.platform) }
       await set({ applyJob: { ...job } })
-      if (r?.ok && !r.already) { okCount++; await bumpLog(it.platform) }
       if (r?.ok) {
         const jobs = await get('jobs', [])
         const i = jobs.findIndex((j) => j.url === it.url)
@@ -287,13 +351,25 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
         await set({ jobs: jobs.slice(0, 500) })
       }
       if (okCount >= maxOk) break
-      await sleep(4000 + Math.random() * 3000) // ritmo humano
+      if (k < items.length - 1) await sleep(4000 + Math.random() * 3000) // ritmo humano
     }
   } finally {
-    job.running = false; job.current = ''; job.finishedAt = new Date().toISOString()
-    await set({ applyJob: { ...job } })
+    job.running = false; job.paused = false; job.current = ''; job.finishedAt = new Date().toISOString()
+    if (!job.stopped) job.pending = []
+    await set({ applyJob: { ...job }, applyCtl: 'run' })
+    await closeAppTab()
+    loopAlive = false
   }
   return job
+}
+
+// Fila interrompida (service worker reiniciado no meio): continua de onde parou.
+async function resumeQueue() {
+  const job = await get('applyJob', null)
+  if (!job?.running || !job.pending?.length || loopAlive) return
+  if (resumeQueue.busy) return
+  resumeQueue.busy = true
+  try { await applyJobs(job.pending, { maxOk: job.maxOk ?? Infinity, source: job.source, resume: job }) } finally { resumeQueue.busy = false }
 }
 
 // ---- Auditoria de perfil: lê o texto do perfil em cada plataforma (somente leitura) ----
@@ -487,7 +563,7 @@ async function runDaily(force = false) {
   const state = await get('dailyState', {})
   if (!force && (state.lastRun === t || new Date().getHours() < Number(cfg.hour))) return { skipped: 'fora do horário ou já rodou hoje' }
   const cur = await get('applyJob', null)
-  if (cur?.running) return { skipped: 'fila manual em andamento' }
+  if (cur?.running && loopAlive) return { skipped: 'fila manual em andamento' }
   await set({ dailyState: { ...state, lastRun: t, lastAt: new Date().toISOString() } })
   const roles = String(profile?.prefs?.roles || '').split(',').map((r) => r.trim()).filter(Boolean).slice(0, 4)
   if (!roles.length) return { skipped: 'sem vagas de foco nas Configurações' }
@@ -512,9 +588,9 @@ async function runDaily(force = false) {
 }
 const setupAlarms = () => { chrome.alarms.create('daily-apply', { periodInMinutes: 30 }); chrome.alarms.create('conn-check', { periodInMinutes: 60 }); checkConnections().catch(() => {}) }
 chrome.runtime.onInstalled.addListener(setupAlarms)
-chrome.runtime.onStartup.addListener(setupAlarms)
+chrome.runtime.onStartup.addListener(() => { setupAlarms(); setTimeout(() => resumeQueue().catch(() => {}), 20000) })
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === 'daily-apply') runDaily().catch(() => {})
+  if (a.name === 'daily-apply') resumeQueue().catch(() => {}).then(() => runDaily()).catch(() => {})
   if (a.name === 'conn-check') checkConnections().catch(() => {})
 })
 
@@ -676,11 +752,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'cathojob:get': return get('cathoJob', null)
       case 'apply:run': {
         const cur = await get('applyJob', null)
-        if (cur?.running) return { ok: false, error: 'já existe uma fila em andamento' }
+        if (cur?.running && loopAlive) return { ok: false, error: 'já existe uma fila em andamento' }
         applyJobs(msg.items || [])
         return { ok: true }
       }
-      case 'applyjob:get': return get('applyJob', null)
+      case 'applyjob:get': { const j = await get('applyJob', null); return j ? { ...j, ctl: await get('applyCtl', 'run') } : null }
+      case 'apply:pause': await set({ applyCtl: 'pause' }); return { ok: true }
+      case 'apply:resume': await set({ applyCtl: 'run' }); resumeQueue().catch(() => {}); return { ok: true }
+      case 'apply:stop': await set({ applyCtl: 'stop' }); return { ok: true }
       case 'daily:status': return { log: await get('applyLog', {}), state: await get('dailyState', {}), found: await get('autoFound', null) }
       case 'daily:run': runDaily(true); return { ok: true }
       case 'conn:check': return checkConnections()

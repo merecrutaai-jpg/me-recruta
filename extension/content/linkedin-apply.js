@@ -22,10 +22,8 @@
   // Enunciado: <label>, aria-label/labelledby, legend; senão a 1ª linha de texto do bloco ao redor
   // (o LinkedIn às vezes não associa o rótulo ao campo).
   function contextLabel(el, groupNodes) {
-    let n = el
-    for (let i = 0; i < 7 && n; i++) {
-      n = n.parentElement
-      if (!n) break
+    let n = groupNodes ? el : el.parentElement
+    for (let i = 0; i < 7 && n; i++, n = n.parentElement) {
       const lines = n.innerText.split('\n').map((l) => l.trim()).filter((l) => l && !/^\d+\s*\/\s*\d+$|caracteres|characters/i.test(l))
       const opts = new Set((groupNodes || []).map((g) => optionText(g)))
       const q = lines.find((l) => !opts.has(l) && (l.length > 3))
@@ -165,7 +163,7 @@
       // Currículo: envia o PDF atual (da vaga ou do currículo base) uma vez.
       if (!uploaded && root.querySelector('input[type=file]') && /curr[ií]culo|resume|cv/i.test(root.innerText)) uploaded = await uploadCv(root, cv)
       // Não seguir a empresa automaticamente.
-      for (const c of root.querySelectorAll('input[type=checkbox]')) if (c.checked && /seguir|follow/i.test(c.labels?.[0]?.innerText || c.closest('label, div')?.innerText || '')) c.click()
+      for (const c of root.querySelectorAll('input[type=checkbox]')) if (c.checked && (/follow/i.test(c.id || '') || /seguir|follow/i.test(c.labels?.[0]?.innerText || c.closest('label, div')?.innerText || ''))) { c.click(); if (c.checked) { c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })) } }
       const qs = emptyFields(root)
       const missing = []
       for (const q of qs) { const a = answerFor(q, answers); if (a == null || !fill(q, a)) missing.push(q); else asked.push(q.id) }

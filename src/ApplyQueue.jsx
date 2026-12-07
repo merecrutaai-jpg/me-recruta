@@ -65,7 +65,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const r = job.results.find((x) => x.id === it.id)
       if (!r || it.resultAt === r.at) return it
       const status = r.ok ? (r.already ? 'ja' : 'enviada') : r.skipped ? 'pulada' : r.needs ? 'voce' : 'erro'
-      const note = r.ok ? `${r.evidence || ''}${r.answered ? ' (com as suas respostas ao questionário)' : ''}` : r.needs === 'questionario' ? (r.unknownFormat ? 'A vaga tem um questionário num formato que o sistema ainda não preenche: responda na página da vaga.' : 'A vaga tem questionário: clique em Responder.') : r.needs === 'login' ? 'A plataforma pediu login/cadastro.' : r.error
+      const ai = (r.autoAnswers || []).filter((a) => a.resposta).map((a) => `${a.label} → ${a.resposta}`).join(' · ')
+      const note = r.ok ? `${r.evidence || ''}${ai ? ` · respostas da IA: ${ai}` : r.answered ? ' (com as suas respostas ao questionário)' : ''}` : r.needs === 'verificacao' ? r.error : r.error && r.needs ? r.error : r.needs === 'questionario' ? (r.unknownFormat ? 'A vaga tem um questionário num formato que o sistema ainda não preenche: responda na página da vaga.' : 'A vaga tem questionário: clique em Responder.') : r.needs === 'login' ? 'A plataforma pediu login/cadastro.' : r.error
       return { ...it, status, note, questions: r.questions?.length ? r.questions : it.questions || [], unknownFormat: !!r.unknownFormat, resultAt: r.at }
     }))
     const ok = job.results.filter((r) => r.ok && !r.already)
@@ -104,6 +105,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     setQueue((q) => [it, ...q]); setLink('')
   }
   const pending = queue.filter((q) => q.status === 'fila' && AUTO[q.platform])
+  const retryable = queue.filter((q) => (q.status === 'erro' || q.status === 'voce') && AUTO[q.platform] && !q.unknownFormat)
   const start = async (items) => {
     setConfirm(null)
     const blocked = items.filter((i) => excludedBy(i.company, excluded))
@@ -120,12 +122,20 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-semibold">Candidatura automática</h2>
-          <p className="text-sm text-slate-500">A extensão abre cada vaga em segundo plano e se candidata com o seu currículo da plataforma. Ela pula empresas da sua lista de exclusão e modalidades fora de “{modeLabel(acceptedModes(prefs))}”, recusa ofertas pagas e para quando a vaga pede questionário ou login. Hoje funciona na Catho, no LinkedIn (Candidatura simplificada) e no Indeed (candidatura pelo Indeed).</p>
+          <p className="text-sm text-slate-500">A extensão abre cada vaga em segundo plano e se candidata com o seu currículo da plataforma. Ela pula empresas da sua lista de exclusão e modalidades fora de “{modeLabel(acceptedModes(prefs))}”, recusa ofertas pagas responde questionários com a IA (só com fatos do seu currículo e das Configurações) e segue até o fim da fila; você pode pausar, continuar ou parar. Hoje funciona na Catho, no LinkedIn (Candidatura simplificada) e no Indeed (candidatura pelo Indeed).</p>
         </div>
-        <button disabled={!ext.installed || !pending.length || job?.running} onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-          {job?.running ? `Enviando ${job.done}/${job.total}…` : `Candidatar ${pending.length || ''} automaticamente`}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!job?.running && <button disabled={!ext.installed || !pending.length} onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+            {`Iniciar envio${pending.length ? ` (${pending.length})` : ''}`}
+          </button>}
+          {job?.running && <span className="text-sm text-slate-600">{job.paused ? 'Pausado' : job.ctl === 'pause' ? 'Pausando (termina a vaga atual)' : job.ctl === 'stop' ? 'Parando (termina a vaga atual)' : 'Enviando'} {job.done}/{job.total}</span>}
+          {job?.running && !job.paused && job.ctl !== 'pause' && <button onClick={async () => { await ext.applyPause(); ext.applyJobGet() }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Pausar</button>}
+          {job?.running && (job.paused || job.ctl === 'pause') && <button onClick={async () => { await ext.applyResume(); ext.applyJobGet() }} className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">Continuar</button>}
+          {job?.running && <button onClick={async () => { await ext.applyStop(); ext.applyJobGet() }} className="rounded-lg border border-rose-300 px-3 py-2 text-sm text-rose-700">Parar</button>}
+          {!job?.running && retryable.length > 0 && <button disabled={!ext.installed} onClick={() => { setQueue((q) => q.map((x) => (retryable.some((r) => r.id === x.id) ? { ...x, status: 'fila', note: 'na fila de novo' } : x))); start(retryable) }}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Reiniciar as que falharam ({retryable.length})</button>}
+        </div>
       </div>
       <p className="text-xs text-slate-500">
         Envio diário: {auto.enabled ? `ligado a partir das ${auto.hour}h — ` + AUTO_PLATFORMS.filter((p) => p.ready).map((p) => `${p.name} ${auto.platforms[p.id]?.on ? `${todayLog[p.id] || 0}/${auto.platforms[p.id].limit} hoje` : 'pausado'}`).join(' · ') : 'desligado (Configurações)'}
@@ -138,7 +148,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         <button onClick={add} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">Adicionar à fila</button>
       </div>
       {err && <p className="text-sm text-red-700">{err}</p>}
-      {job?.running && <p className="text-sm text-sky-700">Agora: {job.current}</p>}
+      {job?.running && job.current && <p className="text-sm text-sky-700">Agora: {job.current}</p>}
+      {!job?.running && job?.stopped && job?.pending?.length > 0 && <p className="text-sm text-slate-600">Envio parado com {job.pending.length} vaga(s) sem tentar: elas continuam na fila.</p>}
       {queue.length > 0 && (
         <ul className="divide-y divide-slate-100 text-sm">
           {queue.map((q) => (

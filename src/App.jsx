@@ -12,7 +12,8 @@ import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
 import InstallExtension from './InstallExtension'
 import { FIELDS } from './Generate'
-import { useStored, getLocal, deleteMyData } from './supabase'
+import { supabase, useStored, getLocal, deleteMyData } from './supabase'
+import { facts as answerFacts } from './AnswerPanel'
 import { exclusionList, excludedBy } from './exclusions'
 import { MODES, acceptedModes } from './workModes'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
@@ -33,6 +34,23 @@ export default function App({ user, onSignOut }) {
   })
 
   const ext = useExtension()
+
+  // A extensão pede respostas para questionários durante a fila: o app responde com a IA
+  // (usando a sessão do usuário). Regras fixas + IA, sempre a partir do currículo e das Configurações.
+  useEffect(() => {
+    ext.setAskHandler(async (kind, payload) => {
+      if (kind !== 'answers') return { error: 'pedido desconhecido' }
+      const { data } = await supabase.auth.getSession()
+      if (!data.session) return { error: 'login' }
+      if (!resume?.trim()) return { error: 'sem currículo base' }
+      const res = await fetch('/api/answers', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session.access_token}` },
+        body: JSON.stringify({ auto: true, resume, job: payload?.job || '', questions: payload?.questions || [], prefs: { ...answerFacts(prefs), salMin: prefs.salMin, salaryText: prefs.salaryText } }),
+      })
+      const out = await res.json().catch(() => ({}))
+      return res.ok ? { respostas: out.respostas || [] } : { error: out.error || `erro ${res.status}` }
+    })
+  }) // a cada render: sempre com o currículo e as Configurações atuais
 
   // Envia textos gerados + currículo + preferências para a extensão sempre que mudarem.
   useEffect(() => {
