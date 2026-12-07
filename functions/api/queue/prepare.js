@@ -55,7 +55,13 @@ export async function onRequestPost({ request, env }) {
     const payloadHash = `${job.id}:${String(body.resume_version || 1)}`
     const existing = await sbRest(request, `ai_jobs?select=id,attempts,status&user_id=eq.${user.id}&job_id=eq.${job.id}&type=eq.kit&payload_hash=eq.${encodeURIComponent(payloadHash)}&order=created_at.desc&limit=1`)
     const prev = Array.isArray(existing.data) ? existing.data[0] : null
-    if (prev?.status === 'concluido') { results.push({ job_id: job.id, status: 'kit', cached: true }); continue }
+    if (prev?.status === 'concluido') {
+      // Kit em cache: o status no servidor também precisa refletir isso —
+      // sem este PATCH, um item cuja primeira atualização falhou ficaria
+      // 'fila' no servidor para sempre, mesmo com o kit pronto.
+      await sbRest(request, `queue_items?id=eq.${item.id}`, { method: 'PATCH', body: { status: 'kit' } })
+      results.push({ job_id: job.id, status: 'kit', cached: true }); continue
+    }
     if (prev && prev.attempts >= MAX_ATTEMPTS && prev.status === 'falhou') {
       results.push({ job_id: job.id, status: 'falhou', error: `Já tentei ${MAX_ATTEMPTS} vezes sem sucesso (${prev.error || 'erro'}). Edite o currículo ou a vaga e tente de novo.` })
       continue

@@ -16,6 +16,7 @@ import {
   QUEUE_STATUSES, QUEUE_LABEL, QUEUE_TONE,
   normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
   confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
+  applyPrepareResults,
 } from './queue'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
@@ -216,6 +217,11 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       return
     }
     const done = r.prepared ?? 0
+    // O kit foi gerado no servidor, mas o contador e o filtro leem a fila
+    // LOCAL: sem refletir o resultado aqui, a vaga continuaria "Na fila" e
+    // "Kit pronto" ficaria em 0 (bug de 07/12/2026). O servidor devolve
+    // job_id (jobs.id); o item local correspondente tem queueId === job_id.
+    setQueue((q) => applyPrepareResults(q, r.results))
     const failed = (r.results || []).filter((x) => x.status === 'falhou')
     // Vagas puladas (ex.: limite diário pausado/zerado) nunca somem em
     // silêncio: o motivo aparece na tela. Antes, 'pulado' era descartado
