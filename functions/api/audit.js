@@ -22,6 +22,8 @@ export function fixedChecks({ platform, profile, structure, prefs }) {
   const items = []
   const m = profile.match(URGENCY)
   if (m) items.push({ campo: 'Linguagem de disponibilidade', tipo: 'remover', prioridade: 'alta', atual: m[0].trim(), sugerido: '', motivo: 'Você pediu para não usar linguagem de urgência ou disponibilidade imediata em nenhum perfil.', fonte: 'regra' })
+  const cur = profile.match(/sal[aá]rio[^\n]{0,40}\n?[^\n]{0,10}(€|US\$|USD|EUR)\s?[\d.,]+[^\n]*/i)
+  if (cur) items.push({ campo: 'Pretensão salarial', tipo: 'incoerente', prioridade: 'alta', atual: cur[0].replace(/\s+/g, ' ').trim(), sugerido: '', motivo: 'O salário está em moeda estrangeira; para vagas no Brasil o valor deve estar em reais (R$). Informe o valor que você quer — o Me Recruta não inventa pretensão.', fonte: 'regra' })
   const exps = structure?.experiencias || []
   exps.forEach((e, i) => {
     if (!e?.empresa || mentions(profile, e.empresa)) return

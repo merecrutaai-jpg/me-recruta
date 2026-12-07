@@ -68,7 +68,7 @@ export default function App({ user, onSignOut }) {
       }
     }
     // O anexo padrão é o PDF gerado do currículo base atual (não o arquivo antigo do cadastro).
-    const push = (resumeFile) => !cancelled && ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), answerBank: prefs.answerBank || {},
+    const push = (resumeFile) => !cancelled && ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), jobRegion: prefs.jobRegion || 'brasil', answerBank: prefs.answerBank || {},
       autoApply: autoCfg(prefs), confirmFirst: prefs.confirmFirst !== false, sentCount: apps.filter((a) => a.status && a.status !== 'Aguardando sua confirmação').length })
     const t = setTimeout(() => {
       if (!resume.trim()) { push(getLocal('resumeFile')); return }
@@ -491,6 +491,12 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
           </select>) })}
         <RoleChips prefs={prefs} setPrefs={setPrefs} />
         {L({ label: 'Perfil do LinkedIn', wide: true, children: <input className={f} placeholder="https://www.linkedin.com/in/seu-nome" value={prefs.linkedinUrl || ''} onChange={set('linkedinUrl')} /> })}
+        {L({ label: 'Onde ficam as vagas', children: (
+          <select className={f} value={prefs.jobRegion || 'brasil'} onChange={set('jobRegion')}>
+            <option value="brasil">Só vagas no Brasil</option>
+            <option value="ambos">Brasil e exterior</option>
+            <option value="exterior">Só vagas no exterior</option>
+          </select>) })}
         {L({ label: 'Cidade para vaga presencial', children: <input className={f} placeholder="Cidade/UF" value={prefs.city} onChange={set('city')} /> })}
         <div className="text-sm">
           <span className="mb-1 block font-medium text-slate-600">Modalidades que aceito</span>

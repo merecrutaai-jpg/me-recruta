@@ -282,6 +282,7 @@ async function runItem(it, profile, accepted) {
   const pageModes = head ? pageWorkModes(head.slice(0, 900)) : []
   if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
   else if (accepted.length && accepted.length < 3 && pageModes.length && !pageModes.some((m) => accepted.includes(m))) r = { ok: false, skipped: true, error: `modalidade não aceita (${pageModes.join('/')} na página da vaga)` }
+  else if (head && (profile?.jobRegion || 'brasil') !== 'ambos' && isInternational(head) !== ((profile?.jobRegion || 'brasil') === 'exterior')) r = { ok: false, skipped: true, error: (profile?.jobRegion || 'brasil') === 'exterior' ? 'vaga no Brasil (você escolheu só exterior)' : 'vaga no exterior (você escolheu só vagas no Brasil)' }
   else if (it.platform === 'indeed') {
     // Indeed: o formulário fica em smartapply.indeed.com; vaga sem esse botão = candidatura no site da empresa.
     const [{ result: href } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.querySelector('[data-testid=viewjob-indeed-apply]')?.href || '' }).catch(() => [{}])
@@ -389,7 +390,15 @@ async function readPageText(url, waitMs = 5000) {
       // Rola até o fim para carregar seções preguiçosas.
       for (let i = 0; i < 6; i++) { window.scrollTo(0, document.body.scrollHeight); await new Promise((r) => setTimeout(r, 600)) }
       const root = document.querySelector('main') || document.body
-      return { url: location.href, text: root.innerText.slice(0, 16000), hasPassword: !!document.querySelector('input[type=password]') }
+      let text = root.innerText
+      // Interruptores (ex.: "disponível para início imediato"): o texto aparece ligado ou não,
+      // então troca pelo estado real para a análise não confundir.
+      for (const sw of root.querySelectorAll('[role=switch], input[type=checkbox]')) {
+        const on = sw.getAttribute('aria-checked') === 'true' || sw.checked === true
+        const label = (sw.getAttribute('aria-label') || sw.labels?.[0]?.innerText || '').trim()
+        if (label.length > 4 && text.includes(label)) text = text.split(label).join(on ? `[opção LIGADA] ${label}` : '[opção desligada]')
+      }
+      return { url: location.href, text: text.slice(0, 16000), hasPassword: !!document.querySelector('input[type=password]') }
     } }).catch(() => [{}])
     return result || { url, text: '' }
   } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
@@ -419,12 +428,46 @@ async function profileText(platform) {
   if (onLogin || (!page.text?.trim()) || (platform === 'gupy' && LOGIN_HINT.test(page.text.slice(0, 400)) && /Cadastrar CV/.test(page.text)) || loggedOutText)
     return { platform, needsLogin: true, error: `entre na sua conta ${site.name} no navegador para eu ler o perfil` }
   let text = page.text
+  if (platform === 'indeed') {
+    // Preferências (cargo, salário, modalidade, disponibilidade) ficam em outra aba do perfil.
+    const pref = await readPageText('https://profile.indeed.com/preferences', 4000)
+    if (pref.text) text = `${text}\n\n## Preferências do Indeed\n${pref.text.slice(pref.text.indexOf('Preferências'))}`
+  }
   if (platform === 'linkedin') {
     const full = await profileFull('linkedin')
     const sec = full?.sections || {}
     text = `${text.slice(0, 5000)}\n\n${Object.entries(sec).map(([k, v]) => `## ${k}\n${String(v || '').slice(0, 3000)}`).join('\n\n')}`
   }
   return { platform, text: text.slice(0, 18000), url: page.url, at }
+}
+
+// Ajustes aprovados no perfil do Indeed: [{action:'titles'|'remote'|'salary', data}]
+async function indeedProfileApply(steps) {
+  const tab = await chrome.tabs.create({ url: 'https://profile.indeed.com/preferences', active: false })
+  const results = []
+  try {
+    await waitTabComplete(tab.id); await sleep(4000)
+    for (const st of (steps || []).slice(0, 5)) {
+      if (!['titles', 'remote', 'salary'].includes(st?.action)) { results.push({ action: st?.action, ok: false, error: 'passo inválido' }); continue }
+      const r = await sendToTab(tab.id, { type: 'indeedprofile:run', action: st.action, data: st.data }, 6)
+      results.push({ action: st.action, ...(r || { ok: false, error: 'a página não respondeu' }) })
+      await goto(tab.id, 'https://profile.indeed.com/preferences')
+    }
+  } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+  return { ok: results.every((r) => r.ok), results }
+}
+
+// Vaga no exterior? Pelo topo da página: país/cidade fora do Brasil, moeda estrangeira ou texto em inglês.
+const BR_PLACE = /\b(Brasil|Brazil)\b|,\s*(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\b|S[ãa]o Paulo|Rio de Janeiro|Belo Horizonte|Curitiba|Porto Alegre|Florian[óo]polis|Recife|Salvador|Bras[íi]lia|Campinas|Goi[âa]nia|Fortaleza/
+const FOREIGN = /\b(United States|Estados Unidos|EUA|USA|Canad[aá]|Portugal|Espanha|Spain|Germany|Alemanha|United Kingdom|Reino Unido|UK|Mexico|M[ée]xico|Argentina|Chile|Col[oô]mbia|Peru|Uruguai|Uruguay|Europe|Europa|EMEA|LATAM|Worldwide|Global|Ireland|Irlanda|Netherlands|Holanda|France|Fran[çc]a|India|Índia|Israel|Australia)\b|US\$|USD|€|EUR\b|£/
+function isInternational(text) {
+  const t = String(text || '').slice(0, 2500)
+  const top = t.slice(0, 700)
+  if (FOREIGN.test(top) && !BR_PLACE.test(top)) return true
+  if (/US\$|USD|€|EUR\b|£/.test(t)) return true // paga em moeda estrangeira = empresa de fora
+  const en = (t.match(/\b(the|and|you|with|our|will|experience|team|we are)\b/gi) || []).length
+  const pt = (t.match(/\b(de|que|com|para|você|vaga|experiência|equipe|nós)\b/gi) || []).length
+  return en > 12 && en > pt * 1.5 // descrição em inglês = empresa de fora, mesmo contratando no Brasil
 }
 
 // Modalidade declarada no topo da página da vaga (o filtro de busca dos sites nem sempre acerta).
@@ -743,6 +786,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'catho:read': return cathoRead()
       case 'profile:full': return profileFull(msg.platform)
       case 'profile:text': return profileText(msg.platform)
+      case 'indeedprofile:apply': return indeedProfileApply(msg.steps)
       case 'catho:apply': {
         const cur = await get('cathoJob', null)
         if (cur?.running) return { ok: false, error: 'já existe um ajuste em andamento' }

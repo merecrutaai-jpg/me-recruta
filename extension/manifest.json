@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Me Recruta — Copiloto",
   "short_name": "Me Recruta",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Mostra em quais plataformas de vagas você está logado e ajuda a preencher perfis e candidaturas com seus próprios dados.",
   "icons": {
     "16": "icons/icon16.png",
@@ -110,6 +110,15 @@
         "content/bridge.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://profile.indeed.com/*"
+      ],
+      "js": [
+        "content/indeed-profile.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

@@ -97,6 +97,24 @@ export default function ProfileAudit({ ext, prefs, resume }) {
     const f = basePdf(resume)
     const a = document.createElement('a'); a.href = f.dataUrl; a.download = f.name; a.click()
   }
+  // Indeed: cargos desejados = os cargos das suas Configurações; trabalho remoto e salário só com o que você configurou.
+  const targetRoles = String(prefs.roles || '').split(',').map((r) => r.trim()).filter(Boolean).slice(0, 10)
+  const indeedStep = (it) => {
+    const c = `${it.campo} ${it.atual}`.toLowerCase()
+    if (/cargo|t[ií]tulo/.test(c) && targetRoles.length) return { action: 'titles', data: { titles: targetRoles } }
+    if (/remot|modalidade|desloc/.test(c) && acceptedModes(prefs).length === 1) return { action: 'remote', data: { mode: acceptedModes(prefs)[0] === 'remoto' ? 'remoto' : 'presencial' } }
+    if (/sal[aá]ri/.test(c) && +String(prefs.salMin || '').replace(/\D/g, '')) return { action: 'salary', data: { value: prefs.salMin } }
+    return null
+  }
+  const indeedApply = async (it) => {
+    const st = indeedStep(it)
+    setBusy((b) => ({ ...b, indeed: 'Ajustando no Indeed…' })); setErr((x) => ({ ...x, indeed: '' }))
+    try {
+      const r = await ext.indeedProfileApply([st])
+      if (!r?.ok) throw new Error(r?.results?.[0]?.error || 'O Indeed não confirmou a alteração.')
+      setStatus('indeed', it.id, 'feito')
+    } catch (e) { setErr((x) => ({ ...x, indeed: e.message })) } finally { setBusy((b) => ({ ...b, indeed: '' })) }
+  }
   const cathoGoal = async (p, it) => {
     if (!cathoId) return setErr((x) => ({ ...x, [p]: 'Leia o currículo da Catho antes (botão Analisar).' }))
     await ext.cathoApply([{ label: `Objetivo → “${it.sugerido}”`, url: `https://www.catho.com.br/curriculo/${cathoId}/objetivo-profissional`, msg: { type: 'catho:goal', data: { goal: it.sugerido } } }])
@@ -150,6 +168,7 @@ export default function ProfileAudit({ ext, prefs, resume }) {
                     <a href={editUrl(p.id, it.campo, cathoId)} target="_blank" rel="noreferrer" className="rounded-lg border border-slate-300 px-3 py-1 text-xs">Abrir onde corrigir</a>
                     {it.sugerido && <button onClick={() => copy(it.sugerido, it.id)} className="rounded-lg border border-slate-300 px-3 py-1 text-xs">{copied === it.id ? 'Copiado!' : 'Copiar texto sugerido'}</button>}
                     {p.id === 'catho' && /objetivo|cargo/i.test(it.campo) && it.sugerido && <button onClick={() => cathoGoal(p.id, it)} className="rounded-lg bg-sky-700 px-3 py-1 text-xs text-white">Aplicar na Catho por mim</button>}
+                    {p.id === 'indeed' && indeedStep(it) && <button disabled={!!busy.indeed} onClick={() => indeedApply(it)} className="rounded-lg bg-sky-700 px-3 py-1 text-xs text-white disabled:opacity-50">Aplicar no Indeed por mim</button>}
                     {p.id === 'indeed' && <button onClick={downloadPdf} className="rounded-lg border border-slate-300 px-3 py-1 text-xs">Baixar PDF do currículo base</button>}
                     <button onClick={() => setStatus(p.id, it.id, 'feito')} className="rounded-lg bg-emerald-600 px-3 py-1 text-xs text-white">Marcar como feito</button>
                     <button onClick={() => setStatus(p.id, it.id, 'pendente')} className="text-xs underline">voltar para revisão</button>
