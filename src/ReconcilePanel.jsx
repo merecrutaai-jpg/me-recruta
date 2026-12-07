@@ -7,12 +7,12 @@ import { applyItems, itemLines } from './reconcile'
 export const RECONCILE_PLATFORMS = { linkedin: 'LinkedIn', catho: 'Catho' }
 const KIND = { experiencia: 'Experiências profissionais', formacao: 'Formação', curso: 'Cursos e certificações', idioma: 'Idiomas' }
 
-async function compare(resume, sections) {
+async function compare(resume, sections, platform) {
   const { data } = await supabase.auth.getSession()
   const res = await fetch('/api/reconcile', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session?.access_token || ''}` },
-    body: JSON.stringify({ resume, sections }),
+    body: JSON.stringify({ resume, sections, platform }),
   })
   const out = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(out.error === 'ia_falhou' ? 'A IA não respondeu agora (limite diário gratuito?). Tente mais tarde.' : out.error === 'perfil_vazio' ? 'Não consegui ler o perfil.' : 'Falha ao comparar.')
@@ -30,7 +30,7 @@ export default function ReconcileWatcher({ ext, prefs, setPrefs, resume, setResu
       const prof = await ext.profileFull(platform)
       if (!prof?.sections) throw new Error(prof?.error || 'A extensão não respondeu. Confira se você está logada na plataforma.')
       const ignored = new Set(prefs.reconcileIgnored?.[platform] || [])
-      const { items: all, partial } = await compare(resume, prof.sections)
+      const { items: all, partial } = await compare(resume, prof.sections, platform)
       const items = all.filter((i) => manual || !ignored.has(i.id))
       if (!items.length && partial.length) throw new Error(`não consegui ler: ${partial.join(', ')}. Tente de novo em alguns minutos.`)
       if (!items.length) {

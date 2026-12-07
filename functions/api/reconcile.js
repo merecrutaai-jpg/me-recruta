@@ -28,6 +28,40 @@ export function descriptionFrom(text, exps, idx) {
   return lines.slice(start + 1, end).filter((l) => !skip(l)).join('\n').slice(0, 2000)
 }
 
+// Leitura direta do padrão do LinkedIn (sem IA): "Cargo / Empresa · Tipo / jan. de 2020 - o momento · 2 anos / Local".
+const M = '(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez|feb|apr|may|aug|sep|oct|dec)[a-z]*\\.?( de)? (19|20)\\d{2}'
+const RANGE = new RegExp(`^(${M}|(19|20)\\d{2})\\s*[-–]\\s*(${M}|(19|20)\\d{2}|o momento|atual|present)`, 'i')
+const LOCAL = /(brasil|brazil|remoto|remote|h[ií]brido|hybrid|no local|presencial|on-site|,)/i
+const lines = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean)
+const splitRange = (l) => { const [a, b] = l.split(/·/)[0].split(/\s+[-–]\s+/); return { inicio: (a || '').trim(), fim: (b || '').trim(), atual: /momento|atual|present/i.test(b || '') } }
+export function parseLinkedIn(sections) {
+  const out = { experiencias: [], formacoes: [], cursos: [], idiomas: [] }
+  const ex = lines(sections.experience)
+  ex.forEach((l, i) => {
+    if (!RANGE.test(l) || i < 2) return
+    const hasDot = ex[i - 1].includes('·')
+    const empresa = (hasDot ? ex[i - 1] : ex.slice(0, i).reverse().find((x) => x.includes('·')) || ex[i - 1]).split('·')[0].trim()
+    const cargo = hasDot ? ex[i - 2] : ex[i - 1]
+    const local = ex[i + 1] && ex[i + 1].length < 80 && LOCAL.test(ex[i + 1]) && !RANGE.test(ex[i + 1]) ? ex[i + 1] : ''
+    out.experiencias.push({ cargo, empresa, local, ...splitRange(l) })
+  })
+  const ed = lines(sections.education)
+  ed.forEach((l, i) => {
+    if (!RANGE.test(l) || i < 2) return
+    out.formacoes.push({ instituicao: ed[i - 2], curso: ed[i - 1], ...splitRange(l) })
+  })
+  const ce = lines([sections.certifications, sections.courses].join('\n'))
+  ce.forEach((l, i) => {
+    const m = l.match(/^(emitida em|emitido em|issued)\s+(.+)$/i)
+    if (m && i >= 2) out.cursos.push({ nome: ce[i - 2], instituicao: ce[i - 1], data: m[2] })
+  })
+  const la = lines(sections.languages)
+  la.forEach((l, i) => {
+    if (i > 0 && /(n[ií]vel|fluente|nativo|b[aá]sico|intermedi|avan[cç]ad|proficiency|native|fluent)/i.test(l) && !/n[ií]vel|fluente|nativo|b[aá]sico|intermedi|avan[cç]ad|idiomas/i.test(la[i - 1])) out.idiomas.push({ idioma: la[i - 1], nivel: l })
+  })
+  return out
+}
+
 const MONTHS = { jan: '01', fev: '02', mar: '03', abr: '04', mai: '05', jun: '06', jul: '07', ago: '08', set: '09', out: '10', nov: '11', dez: '12', feb: '02', apr: '04', may: '05', aug: '08', sep: '09', oct: '10', dec: '12' }
 // "out. de 2026" → "Out 2026"; "2020" → "2020"
 export function prettyDate(s) {
@@ -126,20 +160,32 @@ export async function onRequestPost({ request, env }) {
   if (!platformText.trim()) return json({ error: 'perfil_vazio' }, 400)
   const certText = [sections.certifications, sections.courses].filter(Boolean).join('\n\n')
   const eduText = [sections.education, sections.languages].filter(Boolean).join('\n\n')
+  // LinkedIn: leitura direta; a IA só entra para a seção que não seguir o padrão.
+  const li = body.platform === 'linkedin' ? parseLinkedIn(sections) : null
+  const need = {
+    experience: !(li && li.experiencias.length) && sections.experience.trim(),
+    education: !(li && (li.formacoes.length || li.idiomas.length)) && [sections.education, sections.languages].join('').trim(),
+    certifications: !(li && li.cursos.length) && [sections.certifications, sections.courses].join('').trim(),
+  }
   try {
     const jobs = [
-      sections.experience.trim() ? runJson(env.AI, PROMPTS.experience(sections.experience), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
-      eduText.trim() ? runJson(env.AI, PROMPTS.education(eduText), { maxTokens: 1200, perModelMs: 45000, totalMs: 80000 }) : null,
-      certText.trim() ? runJson(env.AI, PROMPTS.certifications(certText), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
+      need.experience ? runJson(env.AI, PROMPTS.experience(sections.experience), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
+      need.education ? runJson(env.AI, PROMPTS.education(eduText), { maxTokens: 1200, perModelMs: 45000, totalMs: 80000 }) : null,
+      need.certifications ? runJson(env.AI, PROMPTS.certifications(certText), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
     ]
     const outs = await Promise.allSettled(jobs.map((j) => j || Promise.resolve(null)))
-    if (!outs.some((o) => o.status === 'fulfilled' && o.value)) throw outs.find((o) => o.status === 'rejected')?.reason || new Error('sem resposta')
+    if (!li && !outs.some((o) => o.status === 'fulfilled' && o.value)) throw outs.find((o) => o.status === 'rejected')?.reason || new Error('sem resposta')
     const val = (i) => (outs[i].status === 'fulfilled' && outs[i].value?.data) || {}
-    const exps = (val(0).experiencias || []).filter((e) => e?.cargo && e?.empresa)
+    const exps = (need.experience ? val(0).experiencias || [] : li.experiencias).filter((e) => e?.cargo && e?.empresa)
     exps.forEach((e, i) => { e.descricao = descriptionFrom(sections.experience, exps, i) })
-    const data = { experiencias: exps, formacoes: val(1).formacoes || [], idiomas: val(1).idiomas || [], cursos: val(2).cursos || [] }
+    const data = {
+      experiencias: exps,
+      formacoes: need.education ? val(1).formacoes || [] : li.formacoes,
+      idiomas: need.education ? val(1).idiomas || [] : li.idiomas,
+      cursos: need.certifications ? val(2).cursos || [] : li.cursos,
+    }
     const partial = outs.map((o, i) => (o.status === 'rejected' ? ['experiências', 'formação e idiomas', 'cursos e certificações'][i] : null)).filter(Boolean)
-    const model = outs.find((o) => o.status === 'fulfilled' && o.value)?.value.model
+    const model = outs.find((o) => o.status === 'fulfilled' && o.value)?.value.model || (li ? 'leitura direta do LinkedIn' : '')
     const reasons = outs.map((o) => (o.status === 'rejected' ? String(o.reason?.message || o.reason).slice(0, 300) : null))
     return json({ model, items: compare(resume, platformText, data), partial, reasons })
   } catch (e) {
