@@ -33,6 +33,12 @@ export function fixedChecks({ platform, profile, structure, prefs }) {
     if (!f?.instituicao || mentions(profile, f.instituicao) || mentions(profile, f.curso || '')) continue
     items.push({ campo: 'Formação', tipo: 'faltando', prioridade: 'media', atual: '', sugerido: `${f.curso} – ${f.instituicao}`, motivo: 'Formação do currículo base que não aparece neste perfil.', fonte: 'currículo base' })
   }
+  // Idiomas no perfil que o currículo base não cita: confirmar ou remover (nunca presumir).
+  const resumeText = bare(prefs?._resume || '')
+  for (const lang of ['Inglês', 'Espanhol', 'Francês', 'Alemão', 'Italiano', 'Mandarim', 'Japonês', 'Coreano', 'Russo', 'Árabe']) {
+    if (resumeText && new RegExp(`\\b${lang}\\b`, 'i').test(profile) && !resumeText.includes(bare(lang)))
+      items.push({ campo: 'Idiomas', tipo: 'incoerente', prioridade: 'media', atual: lang, sugerido: '', motivo: `${lang} aparece neste perfil, mas não no seu currículo base. Se você fala, inclua no currículo; senão, remova daqui.`, fonte: 'regra' })
+  }
   const role = String(prefs?.roles || '').split(/[,;\n]/)[0].trim()
   if (role && !bare(profile.slice(0, 1500)).includes(bare(role)))
     items.push({ campo: platform === 'catho' ? 'Objetivo profissional' : platform === 'linkedin' ? 'Título (headline)' : 'Título / cargo de interesse', tipo: 'posicionamento', prioridade: 'media', atual: '', sugerido: role, motivo: `O cargo que você busca (“${role}”) não aparece no topo do perfil; recrutadores e buscas olham primeiro para ele.`, fonte: 'configurações' })
@@ -101,7 +107,7 @@ export async function onRequestPost({ request, env }) {
   if (!NAMES[platform]) return json({ error: 'plataforma_invalida' }, 400)
   if (!profile.trim()) return json({ error: 'perfil_vazio' }, 400)
   if (!resume.trim()) return json({ error: 'curriculo_vazio' }, 400)
-  const fixed = fixedChecks({ platform, profile, structure: body.structure, prefs })
+  const fixed = fixedChecks({ platform, profile, structure: body.structure, prefs: { ...prefs, _resume: resume } })
   let ai = [], resumo = '', model = '', aiError = ''
   if (env.AI) {
     try {

@@ -80,6 +80,7 @@ export default function useExtension() {
     profileFull: (platform) => request('profile:full', { platform }),
     profileText: (platform) => request('profile:text', { platform }),
     indeedProfileApply: (steps) => request('indeedprofile:apply', { steps }),
+    solidesApply: (steps) => request('solides:apply', { steps }),
     cathoRead: () => request('catho:read'),
     cathoApply: (steps) => request('catho:apply', { steps }),
     cathoJobGet: async () => { const j = await request('cathojob:get'); setCathoJob(j || null); return j },

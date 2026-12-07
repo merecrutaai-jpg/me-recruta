@@ -389,6 +389,7 @@ async function readPageText(url, waitMs = 5000) {
     const [{ result } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: async () => {
       // Rola até o fim para carregar seções preguiçosas.
       for (let i = 0; i < 6; i++) { window.scrollTo(0, document.body.scrollHeight); await new Promise((r) => setTimeout(r, 600)) }
+      for (const b of [...document.querySelectorAll('button')].filter((x) => /^(exibir todas|exibir todos|ver mais|mostrar mais)/i.test((x.innerText || '').trim()))) { b.click(); await new Promise((r) => setTimeout(r, 700)) }
       const root = document.querySelector('main') || document.body
       let text = root.innerText
       // Interruptores (ex.: "disponível para início imediato"): o texto aparece ligado ou não,
@@ -468,6 +469,32 @@ function isInternational(text) {
   const en = (t.match(/\b(the|and|you|with|our|will|experience|team|we are)\b/gi) || []).length
   const pt = (t.match(/\b(de|que|com|para|você|vaga|experiência|equipe|nós)\b/gi) || []).length
   return en > 12 && en > pt * 1.5 // descrição em inglês = empresa de fora, mesmo contratando no Brasil
+}
+
+// Ajustes aprovados no currículo da Sólides. Passos do editor (aba experiencias) e da aba habilidades,
+// cada grupo termina em "Salvar currículo".
+const SOLIDES_ACTIONS = ['about', 'addExperience', 'editExperience', 'deleteExperience', 'addEducation', 'editEducationYear', 'addCourse', 'removeLanguage']
+async function solidesApply(steps) {
+  const valid = (steps || []).filter((s) => SOLIDES_ACTIONS.includes(s?.action)).slice(0, 60)
+  const groups = [['experiencias', valid.filter((s) => s.action !== 'removeLanguage')], ['habilidades', valid.filter((s) => s.action === 'removeLanguage')]]
+  const tab = await chrome.tabs.create({ url: 'https://perfil.vagas.solides.com.br/curriculo?aba=experiencias', active: false })
+  const results = []
+  try {
+    for (const [aba, list] of groups) {
+      if (!list.length) continue
+      await goto(tab.id, `https://perfil.vagas.solides.com.br/curriculo?aba=${aba}`); await sleep(3000)
+      const t = await chrome.tabs.get(tab.id)
+      if (!/perfil\.vagas\.solides\.com\.br\/curriculo/.test(t.url || '')) return { ok: false, needsLogin: true, error: 'entre na sua conta Sólides no navegador', results }
+      for (const st of list) {
+        const r = await sendToTab(tab.id, { type: 'solidescv:run', action: st.action, data: st.data }, 6)
+        results.push({ id: st.id, action: st.action, ...(r || { ok: false, error: 'a página não respondeu' }) })
+      }
+      const sv = await sendToTab(tab.id, { type: 'solidescv:run', action: 'savePage' }, 6)
+      results.push({ id: `save-${aba}`, action: 'savePage', ...(sv || { ok: false }) })
+      await sleep(1500)
+    }
+  } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+  return { ok: results.every((r) => r.ok), results }
 }
 
 // Modalidade declarada no topo da página da vaga (o filtro de busca dos sites nem sempre acerta).
@@ -787,6 +814,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'profile:full': return profileFull(msg.platform)
       case 'profile:text': return profileText(msg.platform)
       case 'indeedprofile:apply': return indeedProfileApply(msg.steps)
+      case 'solides:apply': return solidesApply(msg.steps)
       case 'catho:apply': {
         const cur = await get('cathoJob', null)
         if (cur?.running) return { ok: false, error: 'já existe um ajuste em andamento' }

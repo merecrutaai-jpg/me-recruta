@@ -3,6 +3,7 @@ import { supabase, useStored } from './supabase'
 import { structure, hash } from './CathoPanel'
 import { focusRole } from './linkedinAdvice'
 import { acceptedModes } from './workModes'
+import { parseSolides, buildSolidesPlan } from './solidesPlan'
 
 // Análise de perfil por plataforma: o Me Recruta lê o perfil (só leitura), compara com o currículo
 // base e monta um plano de correção. Nada muda nos sites sem a pessoa aprovar item a item.
@@ -83,7 +84,8 @@ export default function ProfileAudit({ ext, prefs, resume }) {
         })
         // Itens feitos que sumiram da análise = correção conferida.
         const verified = prev.filter((o) => o.status === 'feito' && !out.items.some((it) => keyOf(it) === keyOf(o))).map((o) => ({ ...o, status: 'conferido' }))
-        return { ...a, [p]: { at: new Date().toISOString(), score: out.score, resumo: out.resumo, aiError: out.aiError, items: [...items, ...verified], profileText: p === 'linkedin' ? page.text.slice(0, 6000) : undefined } }
+        const solPlan = p === 'solides' ? buildSolidesPlan(s, parseSolides(page.text), resume) : undefined
+        return { ...a, [p]: { at: new Date().toISOString(), score: out.score, resumo: out.resumo, aiError: out.aiError, items: [...items, ...verified], profileText: p === 'linkedin' ? page.text.slice(0, 6000) : undefined, solPlan } }
       })
     } catch (e) {
       setErr((x) => ({ ...x, [p]: e.message }))
@@ -145,6 +147,17 @@ export default function ProfileAudit({ ext, prefs, resume }) {
             </div>
             {err[p.id] && <p className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{err[p.id]} <a className="underline" href={p.home} target="_blank" rel="noreferrer">Abrir {p.name}</a></p>}
             {a?.resumo && <p className="mt-3 text-sm text-slate-700">{a.resumo}</p>}
+            {p.id === 'solides' && a?.solPlan && <SolidesPlan plan={a.solPlan} busy={busy.solides} onApply={async (steps) => {
+              setBusy((b) => ({ ...b, solides: 'Atualizando a Sólides…' })); setErr((x) => ({ ...x, solides: '' }))
+              try {
+                const r = await ext.solidesApply(steps)
+                if (r?.needsLogin) throw new Error('Entre na sua conta Sólides no navegador e tente de novo.')
+                const bad = (r?.results || []).filter((x) => !x.ok)
+                if (bad.length) setErr((x) => ({ ...x, solides: `Não consegui: ${bad.map((b) => b.error || b.action).join('; ')}` }))
+              } catch (e) { setErr((x) => ({ ...x, solides: e.message })) }
+              setBusy((b) => ({ ...b, solides: '' }))
+              analyze('solides')
+            }} />}
             {a?.aiError && <p className="mt-2 text-xs text-amber-700">A IA não respondeu agora; mostrei só as checagens automáticas. Tente de novo mais tarde para a análise completa.</p>}
             {a && !items.length && <p className="mt-3 text-sm text-emerald-700">Nenhum problema encontrado.</p>}
 
@@ -202,5 +215,31 @@ function Item({ it, n, children }) {
       {it.confirmar && <p className="mt-1 text-xs text-amber-800">Atenção: cita {it.confirmar.join(', ')}, que não encontrei no seu currículo. Só aprove se for verdade.</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">{children}</div>
     </li>
+  )
+}
+
+// Plano da Sólides: cada passo copia do currículo base; você marca o que pode ser aplicado.
+function SolidesPlan({ plan, busy, onApply }) {
+  const [sel, setSel] = useState({})
+  const all = [...plan.steps, ...plan.ask.filter((x) => x.action)]
+  const chosen = all.filter((s) => sel[s.id])
+  if (!all.length) return <p className="mt-3 text-sm text-emerald-700">Currículo da Sólides igual ao currículo base{plan.ok.length ? ` (${plan.ok.length} itens conferidos)` : ''}.</p>
+  const Row = ({ s, warn }) => (
+    <label className="flex cursor-pointer items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1" checked={!!sel[s.id]} onChange={(e) => setSel((x) => ({ ...x, [s.id]: e.target.checked }))} />
+      <span className={warn ? 'text-amber-800' : ''}>{s.label}{warn && s.action ? ' — marque para excluir da Sólides' : ''}</span>
+    </label>
+  )
+  return (
+    <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-4">
+      <h3 className="text-sm font-semibold">Atualizar a Sólides pelo currículo base</h3>
+      <p className="mb-2 text-xs text-slate-600">Nada é aplicado sem você marcar. Os textos são copiados do currículo base.</p>
+      <div className="space-y-1">{plan.steps.map((s) => <Row key={s.id} s={s} />)}</div>
+      {plan.ask.length > 0 && <><p className="mt-3 text-xs font-medium text-amber-800">Só existem na Sólides (não estão no currículo base):</p><div className="space-y-1">{plan.ask.map((s) => <Row key={s.id} s={s} warn />)}</div></>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button onClick={() => setSel(Object.fromEntries(plan.steps.map((s) => [s.id, true])))} className="rounded-lg border border-slate-300 px-3 py-1 text-xs">Marcar todos do currículo base</button>
+        <button disabled={!chosen.length || !!busy} onClick={() => onApply(chosen)} className="rounded-lg bg-sky-700 px-3 py-1 text-xs text-white disabled:opacity-50">{busy || `Aplicar ${chosen.length || ''} na Sólides`}</button>
+      </div>
+    </div>
   )
 }
