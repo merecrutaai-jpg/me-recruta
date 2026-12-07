@@ -140,7 +140,8 @@ export async function onRequestPost({ request, env }) {
     const data = { experiencias: exps, formacoes: val(1).formacoes || [], idiomas: val(1).idiomas || [], cursos: val(2).cursos || [] }
     const partial = outs.map((o, i) => (o.status === 'rejected' ? ['experiências', 'formação e idiomas', 'cursos e certificações'][i] : null)).filter(Boolean)
     const model = outs.find((o) => o.status === 'fulfilled' && o.value)?.value.model
-    return json({ model, items: compare(resume, platformText, data), partial })
+    const reasons = outs.map((o) => (o.status === 'rejected' ? String(o.reason?.message || o.reason).slice(0, 300) : null))
+    return json({ model, items: compare(resume, platformText, data), partial, reasons })
   } catch (e) {
     return json({ error: 'ia_falhou', message: String(e?.message || e).slice(0, 200) }, 502)
   }
