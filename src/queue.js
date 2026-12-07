@@ -31,9 +31,17 @@ export const QUEUE_TONE = {
 
 // Estados antigos (pré-Fase 2) → estados únicos. 'ja' era "já enviada antes":
 // continua enviada, com o motivo guardado em `note`.
+// 'kit', 'aberta' e 'nao-enviada' são estados atuais (não legados), mas
+// precisam estar aqui: migrateQueueItem usa este mapa como passagem para
+// todo estado válido, e o que falta nele volta para 'fila'. Sem essas três
+// linhas, um item com kit pronto perdia o status ao carregar a fila e o
+// contador "Kit pronto" ficava sempre em 0 (bug de 07/12/2026).
 export const LEGACY_STATUS = {
   fila: 'fila',
+  kit: 'kit',
+  aberta: 'aberta',
   enviada: 'enviada',
+  'nao-enviada': 'nao-enviada',
   ja: 'enviada',
   pulada: 'pulada',
   voce: 'voce',
@@ -167,6 +175,23 @@ export function appRecord(item) {
     date: new Date().toLocaleDateString('pt-BR'),
     manual: true,
   }
+}
+
+// Aplica o resultado de POST /api/queue/prepare na fila local. O servidor
+// devolve job_id (jobs.id) e status; o item local correspondente é o que
+// tem queueId === job_id (guardado na importação). Sem isso, o kit gerado
+// no servidor nunca mudava o status local: a vaga continuava "Na fila" e
+// o contador/filtro "Kit pronto" ficava em 0 (bug de 07/12/2026).
+// Itens sem queueId (só locais, sem kit no servidor) e itens com outro
+// status no resultado ('falhou', 'pulado') ficam como estão.
+export function applyPrepareResults(queue, results) {
+  const ready = new Map()
+  for (const r of results || []) if (r?.status === 'kit' && r.job_id) ready.set(r.job_id, r)
+  if (!ready.size) return queue
+  return (queue || []).map((it) => {
+    const hit = it?.queueId ? ready.get(it.queueId) : undefined
+    return hit ? { ...it, status: 'kit', match_score: hit.match_score ?? it.match_score ?? null } : it
+  })
 }
 
 export function queueCounts(queue) {
