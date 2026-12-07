@@ -87,6 +87,21 @@ export const PLATFORMS = [
       'Registrar cada candidatura na aba Candidaturas',
     ],
   },
+  {
+    id: 'glassdoor',
+    name: 'Glassdoor',
+    color: 'bg-teal-600',
+    loginUrl: 'https://www.glassdoor.com.br/profile/login_input.htm',
+    jobsUrl: 'https://www.glassdoor.com.br/',
+    focus: 'Vagas com avaliações de empresas e salários divulgados; candidatura manual.',
+    steps: [
+      'Entrar no Glassdoor e conferir o perfil de candidato com o currículo base',
+      'Subir o currículo em PDF (versão ATS-friendly do currículo base)',
+      'Buscar vagas por cargo/cidade e conferir as avaliações da empresa',
+      'Candidatar com o PDF do kit e responder as perguntas com as respostas prontas',
+      'Registrar cada candidatura na aba Candidaturas',
+    ],
+  },
 ]
 
 export const STATUS = ['Aguardando sua confirmação', 'Enviada', 'Em análise', 'Teste/Entrevista', 'Proposta', 'Recusada']

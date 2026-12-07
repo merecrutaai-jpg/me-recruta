@@ -30,8 +30,8 @@ async function call(path, { method = 'GET', body } = {}) {
   return { ok: true, server: true, ...out }
 }
 
-export const importJob = ({ url, rawText, title, company }) =>
-  call('/api/jobs/import', { method: 'POST', body: { url, raw_text: rawText, title, company } })
+export const importJob = ({ url, rawText, title, company, platform }) =>
+  call('/api/jobs/import', { method: 'POST', body: { url, raw_text: rawText, title, company, platform } })
 
 export const prepareQueue = ({ limit = 5, jobIds, resume, prefs, answerBank, limits, resumeVersion = 1 }) =>
   call('/api/queue/prepare', { method: 'POST', body: { limit, jobIds, resume, prefs, answerBank, limits, resume_version: resumeVersion } })

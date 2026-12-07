@@ -29,7 +29,7 @@ const AUTO = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, l
 
 export function queueItem({ url, title, company, modes, platform, queueId }) {
   const u = normalizeUrl(url)
-  const plat = platform || (/catho\.com\.br/.test(u) ? 'catho' : /gupy\.io/.test(u) ? 'gupy' : /linkedin\.com/.test(u) ? 'linkedin' : /indeed\.com/.test(u) ? 'indeed' : /solides/.test(u) ? 'solides' : 'outra')
+  const plat = platform || (/catho\.com\.br/.test(u) ? 'catho' : /gupy\.io/.test(u) ? 'gupy' : /linkedin\.com/.test(u) ? 'linkedin' : /indeed\.com/.test(u) ? 'indeed' : /solides/.test(u) ? 'solides' : /glassdoor\.com/.test(u) ? 'glassdoor' : 'outra')
   // queueId (Fase 3): o id da vaga no servidor (jobs.id). Sem ele a extensão
   // não consegue confirmar o envio pela API — o registro fica só local.
   return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString(), ...(queueId ? { queueId } : {}) }
@@ -57,6 +57,9 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   // Kit da vaga (Fase 1): tela por vaga + importação pelo servidor.
   const [importMode, setImportMode] = useState('link')
   const [rawText, setRawText] = useState('')
+  // Plataforma declarada no texto colado (o texto não tem URL para
+  // detectar): vai para o servidor validada contra allowlist.
+  const [rawPlatform, setRawPlatform] = useState('outra')
   const [importMsg, setImportMsg] = useState('')
   const [prepareBusy, setPrepareBusy] = useState(false)
   const [prepareMsg, setPrepareMsg] = useState('')
@@ -174,14 +177,14 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       // tabelas não aplicadas / sem rede / sem sessão: fluxo local.
     } else {
       if (rawText.trim().length < 80) { setErr('Cole o texto completo da vaga (título, empresa e descrição).'); return }
-      const r = await importJob({ rawText })
+      const r = await importJob({ rawText, platform: rawPlatform })
       if (r.ok) {
-        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setRawText(''); return }
+        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setRawText(''); setRawPlatform('outra'); return }
         // Aderência calculada no navegador (ver o ramo de link acima).
         const score = matchScore(r.job?.description || '', resume).score ?? r.match_score ?? null
         const item = queueItem({ url: r.job?.url, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
         item.match_score = score
-        setQueue(upsertQueueItems(queue, [item])); setRawText('')
+        setQueue(upsertQueueItems(queue, [item])); setRawText(''); setRawPlatform('outra')
         setImportMsg(`Vaga adicionada a partir do texto — aderência ${score == null ? 'não calculada' : `${score}%`}. Toque em “Preparar fila” para gerar o kit.`)
         return
       }
@@ -391,12 +394,19 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       </div>
       {importMode === 'link' ? (
         <div className="flex gap-2">
-          <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Cole o link de uma vaga da Catho, LinkedIn ou Indeed (ou adicione pela tela Mercado)"
+          <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Cole o link de uma vaga da Catho, LinkedIn, Indeed ou Glassdoor (ou adicione pela tela Mercado)"
             className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
           <button onClick={add} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">Adicionar à fila</button>
         </div>
       ) : (
         <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm text-slate-600">
+            Plataforma da vaga:
+            <select value={rawPlatform} onChange={(e) => setRawPlatform(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1 outline-none focus:border-slate-900" aria-label="Plataforma da vaga colada">
+              {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              <option value="outra">Outra (site não listado)</option>
+            </select>
+          </label>
           <textarea value={rawText} onChange={(e) => setRawText(e.target.value)} rows={6} placeholder="Cole aqui o texto da vaga: título, empresa e a descrição completa"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
           <button onClick={add} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">Adicionar vaga pelo texto</button>
