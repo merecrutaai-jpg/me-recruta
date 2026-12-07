@@ -37,7 +37,8 @@ export function prettyDate(s) {
   const m = (t.match(/\b(jan|fev|feb|mar|abr|apr|mai|may|jun|jul|ago|aug|set|sep|out|oct|nov|dez|dec)/) || [])[1]
   return m ? `${m[0].toUpperCase()}${m.slice(1)} ${y}` : y
 }
-const has = (text, s) => !!s && norm(text).includes(norm(s))
+const bare = (s) => norm(s).replace(/[^a-z0-9#+]+/g, ' ').replace(/\s+/g, ' ').trim()
+const has = (text, s) => !!s && !!bare(s) && bare(text).includes(bare(s))
 // Nome "essencial" de empresa/curso para comparar ("Pluree · Tempo integral" → "pluree")
 const core = (s) => norm(s).replace(/·.*$/, '').replace(/\b(s\.?a\.?|ltda|eireli|me|tempo integral|meio periodo)\b/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
 
