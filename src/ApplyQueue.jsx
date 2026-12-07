@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Play, Pause, Square, RotateCcw, FileText, Send } from 'lucide-react'
 import { supabase, useStored } from './supabase'
 import { cleanText } from './text'
 import { exclusionList, excludedBy } from './exclusions'
@@ -301,7 +302,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
             <>
               <button disabled={prepareBusy || !queue.some((q) => q.status === 'fila' || q.status === 'kit')} title="Gerar os kits da fila no servidor: PDF adaptado, respostas prontas e checklist por vaga, sem extensão"
                 onClick={prepareFila}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                <FileText className="h-4 w-4" aria-hidden="true" />
                 {prepareBusy ? 'Preparando…' : 'Preparar fila'}
               </button>
               <button disabled={!queue.some((q) => q.status === 'kit' || q.status === 'fila')} title="Abrir a próxima vaga da fila para candidatar com o kit"
@@ -309,26 +311,41 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                 className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 text-sm font-medium text-sky-800 disabled:opacity-50">
                 Abrir próxima vaga
               </button>
-              {ext.installed && <button disabled={!pending.length} title="Enviar as vagas da fila com a extensão (modo automático opcional)"
+              <button disabled={!ext.installed || !pending.length}
+                title={!ext.installed
+                  ? 'O envio automático precisa da extensão instalada — sem ela, o kit funciona: prepare a fila, abra a vaga e candidate-se com o PDF e as respostas prontas.'
+                  : pending.length
+                    ? `Enviar ${pending.length} currículo${pending.length > 1 ? 's' : ''} com a extensão (${[...new Set(pending.map((q) => q.platform))].map((id) => PLATFORMS.find((p) => p.id === id)?.name || id).join(', ')}). A extensão abre cada vaga e envia seu currículo; você pode pausar ou parar a qualquer momento.`
+                    : 'Nenhuma vaga na fila para enviar (precisa estar com status Na fila ou Kit pronto, numa plataforma com envio automático).'}
                 onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50">
-                {`Enviar com a extensão${pending.length ? ` (${pending.length})` : ''}`}
-              </button>}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                <Play className="h-4 w-4" aria-hidden="true" />
+                {pending.length ? `Enviar ${pending.length} currículo${pending.length > 1 ? 's' : ''} — ${[...new Set(pending.map((q) => q.platform))].map((id) => PLATFORMS.find((p) => p.id === id)?.name || id).join(', ')}` : 'Enviar currículos'}
+              </button>
             </>
           )}
+          <p className="w-full text-xs text-slate-500">“Preparar fila” só gera o kit de cada vaga (PDF adaptado + respostas) no servidor — não envia nada. O envio dos currículos começa no botão “Enviar currículos” (precisa da extensão instalada).</p>
           {!ext.installed && !job?.running && <span className="text-xs text-slate-500">Envio automático indisponível sem a extensão — o kit funciona sem ela: prepare a fila, abra a vaga e candidate-se com o PDF e as respostas prontas.</span>}
-          {job?.running && <span className="text-sm text-slate-600">{job.paused ? 'Pausado' : job.ctl === 'pause' ? 'Pausando (termina a vaga atual)' : job.ctl === 'stop' ? 'Parando (termina a vaga atual)' : 'Enviando'} {job.done}/{job.total}</span>}
-          {job?.running && !job.paused && job.ctl !== 'pause' && <button onClick={async () => { await ext.applyPause(); ext.applyJobGet() }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Pausar</button>}
-          {job?.running && (job.paused || job.ctl === 'pause') && <button onClick={async () => { await ext.applyResume(); ext.applyJobGet() }} className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">Continuar</button>}
-          {job?.running && <button onClick={async () => { await ext.applyStop(); ext.applyJobGet() }} className="rounded-lg border border-rose-300 px-3 py-2 text-sm text-rose-700">Parar</button>}
+          {job?.running && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2">
+              <Send className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+              <span className="text-sm font-medium text-sky-900">
+                {job.paused ? 'Envio pausado' : job.ctl === 'pause' ? 'Pausando envio (termina a vaga atual)' : job.ctl === 'stop' ? 'Parando envio (termina a vaga atual)' : 'Enviando currículos'} — {job.done} de {job.total}
+              </span>
+              <span className="h-2 w-28 overflow-hidden rounded-full bg-sky-200" aria-hidden="true"><span className="block h-2 rounded-full bg-sky-600" style={{ width: `${job.total ? Math.round((job.done / job.total) * 100) : 0}%` }} /></span>
+              {job?.running && !job.paused && job.ctl !== 'pause' && <button onClick={async () => { await ext.applyPause(); ext.applyJobGet() }} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><Pause className="h-4 w-4" aria-hidden="true" />Pausar envio</button>}
+              {job?.running && (job.paused || job.ctl === 'pause') && <button onClick={async () => { await ext.applyResume(); ext.applyJobGet() }} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white"><Play className="h-4 w-4" aria-hidden="true" />Continuar envio</button>}
+              {job?.running && <button onClick={async () => { await ext.applyStop(); ext.applyJobGet() }} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm text-rose-700"><Square className="h-4 w-4" aria-hidden="true" />Parar envio</button>}
+            </div>
+          )}
           {!job?.running && retryable.length > 0 && <button disabled={!ext.installed} title={!ext.installed ? 'O envio automático precisa da extensão instalada.' : 'Tentar de novo as vagas que falharam'} onClick={() => { setQueue((q) => q.map((x) => (retryable.some((r) => r.id === x.id) ? { ...x, status: 'fila', note: 'na fila de novo' } : x))); start(retryable) }}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Reiniciar as que falharam ({retryable.length})</button>}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm"><RotateCcw className="h-4 w-4" aria-hidden="true" />Tentar de novo as que falharam ({retryable.length})</button>}
         </div>
       </div>
       <p className="text-xs text-slate-500">
         Envio diário: {auto.enabled ? `ligado a partir das ${auto.hour}h — ` + AUTO_PLATFORMS.filter((p) => p.ready).map((p) => `${p.name} ${auto.platforms[p.id]?.on ? `${todayLog[p.id] || 0}/${auto.platforms[p.id].limit} hoje` : 'pausado'}`).join(' · ') : 'desligado (Configurações)'}
         {daily?.state?.lastAt && ` · última busca: ${new Date(daily.state.lastAt).toLocaleString('pt-BR')}`}
-        {auto.enabled && ext.installed && <button onClick={async () => { await ext.dailyRun(); setTimeout(() => ext.applyJobGet(), 3000) }} className="ml-2 text-sky-700 underline">rodar agora</button>}
+        {auto.enabled && ext.installed && <button onClick={async () => { await ext.dailyRun(); setTimeout(() => ext.applyJobGet(), 3000) }} className="ml-2 inline-flex items-center gap-1 text-sky-700 underline"><Play className="h-3 w-3" aria-hidden="true" />Rodar o envio diário agora</button>}
       </p>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="text-slate-500">Adicionar vaga:</span>
@@ -462,7 +479,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
               <button onClick={() => { setConfirm(null); openKit(c) }} className="ml-2 text-xs text-sky-700 underline">ver kit desta vaga</button></li>)}</ul>
             <div className="flex justify-end gap-2">
               <button onClick={() => setConfirm(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium">Agora não</button>
-              <button onClick={() => start(confirm)} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Pode enviar</button>
+              <button onClick={() => start(confirm)} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"><Send className="h-4 w-4" aria-hidden="true" />Sim, enviar currículos</button>
             </div>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from 'react'
+import { Play, Plus } from 'lucide-react'
 import { supabase, useStored } from './supabase'
 import { summarize, chanceScore, brl } from './market'
 import { focusRole } from './linkedinAdvice'
@@ -266,13 +267,17 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                             </div>
                             <div>
                               <h4 className="mb-1 font-semibold">Vagas abertas agora</h4>
+                              <p className="mb-2 text-xs text-slate-500">Adicionar à fila não envia nada ainda — o envio dos currículos começa na aba Candidaturas, no botão “Enviar currículos”.</p>
+                              <button onClick={() => goTo('Candidaturas')} className="mb-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white">
+                                <Play className="h-3.5 w-3.5" aria-hidden="true" />Ver fila e enviar currículos
+                              </button>
                               <ul className="space-y-1">
                                 {(r.d?.recent || []).map((j) => (
                                   <li key={j.url} className={excludedBy(j.company, excluded) ? 'opacity-50' : ''}><a href={j.url} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{cleanText(j.name)}</a>
                                     {excludedBy(j.company, excluded) && <span className="ml-1 rounded bg-slate-200 px-1 text-xs text-slate-600">não candidatar: {excludedBy(j.company, excluded)}</span>}
                                     {!excludedBy(j.company, excluded) && j.source === 'Catho' && (queue.some((x) => dedupeKey(x) === dedupeKey(queueItem({ ...j, title: j.name })))
                                       ? <span className="ml-1 text-xs text-emerald-700">na fila</span>
-                                      : <button onClick={() => enqueue(j)} className="ml-1 rounded border border-slate-300 px-1.5 text-xs text-slate-700 hover:bg-slate-100">Candidatar</button>)}
+                                      : <button onClick={() => enqueue(j)} title="Só adiciona esta vaga à fila — ainda não envia o currículo" className="ml-1 inline-flex items-center gap-1 rounded border border-slate-300 px-1.5 py-0.5 text-xs text-slate-700 hover:bg-slate-100"><Plus className="h-3 w-3" aria-hidden="true" />Adicionar à fila</button>)}
                                     <span className="text-xs text-slate-400"> · {j.source}{j.company ? ` · ${cleanText(j.company)}` : ' · empresa não informada na vaga'}{j.place ? ` · ${j.place}` : ''}{j.salaryText ? ` · ${j.salaryText}` : ''}</span></li>
                                 ))}
                               </ul>
