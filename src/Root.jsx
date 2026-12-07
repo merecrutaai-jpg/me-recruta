@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import App from './App'
 import Auth from './Auth'
+import Landing from './Landing'
 import ExtensionBanner from './ExtensionBanner'
 import { supabase, initStore } from './supabase'
 
@@ -10,6 +11,9 @@ export default function Root() {
   const [ready, setReady] = useState(false)
   const [err, setErr] = useState('')
   const [recovery, setRecovery] = useState(false)
+  // Página inicial pública antes do login (Landing + Pipo): null mostra a
+  // Landing; 'entrar' | 'criar' abre o Auth no modo escolhido.
+  const [authMode, setAuthMode] = useState(null)
 
   useEffect(() => {
     if (!supabase) { initStore(null).then(() => setReady(true)); return }
@@ -37,7 +41,9 @@ export default function Root() {
   if (!supabase) page = ready ? <App /> : null
   else if (session === undefined) page = null
   else if (recovery) page = <Auth initialMode="nova-senha" onDone={() => setRecovery(false)} />
-  else if (!session) page = <Auth />
+  else if (!session) page = authMode
+    ? <Auth key={authMode} initialMode={authMode} onBack={() => setAuthMode(null)} />
+    : <Landing onEnter={() => setAuthMode('entrar')} onCreate={() => setAuthMode('criar')} />
   else if (err) page = <p className="p-8 text-red-600">{err}</p>
   else if (!ready) page = <p className="p-8 text-slate-500">Carregando seus dados…</p>
   else page = <App key={userId} user={session.user} onSignOut={() => { sessionStorage.setItem('mr:signingOut', '1'); return supabase.auth.signOut({ scope: 'local' }) }} />

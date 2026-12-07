@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { supabase } from './supabase'
+import { PIPO } from './mascote'
 
 // Login por e-mail: senha ou link de acesso. Google/LinkedIn entram depois (precisam de app OAuth configurado).
-export default function Auth({ initialMode, onDone }) {
+export default function Auth({ initialMode, onDone, onBack }) {
   const [mode, setMode] = useState(initialMode || 'entrar') // entrar | criar | link | recuperar | nova-senha
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -58,6 +59,16 @@ export default function Auth({ initialMode, onDone }) {
   return (
     <div className="grid min-h-screen place-items-center bg-slate-50 px-4 py-10 text-slate-800">
       <div className="w-full max-w-md">
+        {onBack && (
+          <button type="button" onClick={onBack} className="mb-4 text-sm text-sky-700 underline">← Voltar para a página inicial</button>
+        )}
+        {/* Pipo acenando oi — o mascote recebe quem chega para entrar. */}
+        {(mode === 'entrar' || mode === 'criar' || mode === 'link') && (
+          <div className="mb-4 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+            <img src={PIPO.oi} alt="Pipo, o aviãozinho de currículos, acenando oi" className="h-16 w-16 shrink-0 rounded-full object-cover" />
+            <p className="text-sm text-slate-600"><strong className="text-slate-800">Oi! Eu sou o Pipo,</strong> seu aviãozinho de currículos. Entra que eu já deixo tudo pronto pra você voar. ✈️</p>
+          </div>
+        )}
         <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
           <h1 className="text-2xl font-bold">Me Recruta</h1>
           <p className="mt-1 text-sm text-slate-500">Sua busca de emprego no LinkedIn, Catho, Gupy, Indeed e Sólides, com os seus dados.</p>

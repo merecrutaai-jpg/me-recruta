@@ -10,6 +10,7 @@ import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
 import JobKit from './JobKit'
 import { importJob, prepareQueue, getKit } from './kitApi'
+import { PIPO } from './mascote'
 import {
   QUEUE_STATUSES, QUEUE_LABEL, QUEUE_TONE,
   normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
@@ -450,7 +451,12 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                 )}
               </>
             )}
-            {queue.length === 0 && <p className="text-sm text-slate-400">A fila está vazia. Cole um link de vaga acima ou adicione vagas pela tela Mercado.</p>}
+            {queue.length === 0 && (
+              <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <img src={PIPO.viva} alt="Pipo comemorando com um check verde" className="h-20 w-20 shrink-0 rounded-2xl object-cover" />
+                <p className="text-sm text-slate-600"><strong className="text-slate-800">A fila está vazia — que tal mandar o Pipo voar com seu currículo?</strong><br />Cole um link de vaga acima ou adicione vagas pela tela Mercado.</p>
+              </div>
+            )}
             {queue.length > 0 && filtered.length === 0 && <p className="text-sm text-slate-400">Nenhuma vaga neste filtro.</p>}
           </>
         )
