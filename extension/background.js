@@ -234,10 +234,11 @@ async function profileFull(platform) {
 // ---- Candidatura automática (fila). Hoje: Catho ("Quero me candidatar" da própria vaga). ----
 // item: { id, platform, url, title, company, modes? }  — modes = modalidades da vaga, se conhecidas.
 const APPLY_URL = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/ }
-async function applyJobs(items) {
-  const job = { running: true, total: items.length, done: 0, current: '', results: [], startedAt: new Date().toISOString() }
+async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
+  const job = { running: true, total: items.length, done: 0, current: '', results: [], source, startedAt: new Date().toISOString() }
   await set({ applyJob: job })
   const profile = await get('profile', null)
+  let okCount = 0
   const accepted = profile?.workModes || []
   try {
     for (const it of items) {
@@ -262,6 +263,7 @@ async function applyJobs(items) {
       job.done += 1
       job.results.push({ id: it.id, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
       await set({ applyJob: { ...job } })
+      if (r?.ok && !r.already) { okCount++; await bumpLog(it.platform) }
       if (r?.ok) {
         const jobs = await get('jobs', [])
         const i = jobs.findIndex((j) => j.url === it.url)
@@ -269,6 +271,7 @@ async function applyJobs(items) {
         if (i >= 0) jobs[i] = { ...jobs[i], ...entry }; else jobs.unshift(entry)
         await set({ jobs: jobs.slice(0, 500) })
       }
+      if (okCount >= maxOk) break
       await sleep(4000 + Math.random() * 3000) // ritmo humano
     }
   } finally {
@@ -296,6 +299,72 @@ async function jobText(url) {
   const j = text.search(/Denunciar esta vaga|Vagas similares/i)
   return { text: text.slice(i >= 0 ? i : 0, j > i ? j : undefined).slice(0, 8000) }
 }
+
+// ---- Envio diário agendado (com o Chrome aberto). Limite por plataforma conta envios manuais e agendados. ----
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+async function bumpLog(platform) {
+  const log = await get('applyLog', {})
+  const t = today()
+  log[t] = { ...(log[t] || {}), [platform]: ((log[t] || {})[platform] || 0) + 1 }
+  for (const k of Object.keys(log)) if (k < t.slice(0, 8) + '01' && Object.keys(log).length > 40) delete log[k]
+  await set({ applyLog: log })
+}
+const STOPW = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'e', 'para', 'a', 'o', 'com', 'pessoa'])
+const GENERICW = new Set(['analist', 'desenvolviment', 'especialist', 'consultor', 'senior', 'pleno', 'junior', 'sistem', 'engineer', 'developer'])
+const stemsOf = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(full|front|back)[\s-]+(stack|end)\b/g, '$1$2').replace(/\binteligencia artificial\b/g, 'ia').replace(/\bai\b/g, 'ia')
+  .replace(/[^a-z0-9#+]+/g, ' ').split(' ').filter((w) => w && !STOPW.has(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o|es|s)$/, '') : w))
+const titleFits = (title, role) => { const t = stemsOf(title); const r = stemsOf(role); const core = r.filter((w) => !GENERICW.has(w)); const need = core.length ? core : r; return need.every((w) => t.some((x) => x.startsWith(w))) }
+
+async function findCathoJobs(roles, modes, limit) {
+  const all = !modes?.length || modes.length >= 3
+  const wm = all ? [''] : modes.map((m) => CATHO_MODE[m]).filter(Boolean)
+  const applied = new Set((await get('jobs', [])).filter((j) => j.appliedAt).map((j) => cvKey(j.url)))
+  const found = new Map()
+  for (const role of roles) {
+    for (const w of wm) {
+      const url = `https://www.catho.com.br/vagas/?q=${encodeURIComponent(role)}${w ? `&work_model=${w}` : ''}`
+      const html = await (await fetch(url, { credentials: 'omit' })).text()
+      for (const m of html.matchAll(/<h2[^>]*>\s*<a[^>]*href="([^"]*\/vagas\/[^"/]+\/\d+\/?)"[^>]*>([\s\S]*?)<\/a>/g)) {
+        const href = new URL(m[1], 'https://www.catho.com.br').href
+        const title = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+        if (found.has(cvKey(href)) || applied.has(cvKey(href)) || !titleFits(title, role)) continue
+        found.set(cvKey(href), { id: href, platform: 'catho', url: href, title, company: '', modes: all ? [] : modes, role, foundAt: new Date().toISOString() })
+      }
+      await sleep(800)
+      if (found.size >= limit) return [...found.values()]
+    }
+  }
+  return [...found.values()]
+}
+
+async function runDaily(force = false) {
+  const profile = await get('profile', null)
+  const cfg = profile?.autoApply
+  if (!cfg?.enabled && !force) return { skipped: 'desligado' }
+  const t = today()
+  const state = await get('dailyState', {})
+  const hour = Number(cfg?.hour ?? 9)
+  if (!force && (state.lastRun === t || new Date().getHours() < hour)) return { skipped: 'fora do horário ou já rodou hoje' }
+  const cur = await get('applyJob', null)
+  if (cur?.running) return { skipped: 'fila manual em andamento' }
+  await set({ dailyState: { ...state, lastRun: t, lastAt: new Date().toISOString() } })
+  const limit = Math.max(0, Number(cfg?.catho ?? 0))
+  const sentToday = ((await get('applyLog', {}))[t] || {}).catho || 0
+  const remaining = limit - sentToday
+  const roles = String(profile?.prefs?.roles || '').split(',').map((r) => r.trim()).filter(Boolean).slice(0, 4)
+  if (!roles.length) return { skipped: 'sem vagas de foco nas Configurações' }
+  if (remaining <= 0) return { skipped: 'limite do dia atingido' }
+  const found = await findCathoJobs(roles, profile?.workModes, remaining * 3)
+  // Nas 3 primeiras candidaturas a pessoa confirma: o agendamento só põe as vagas na fila.
+  const needConfirm = profile?.confirmFirst !== false && (profile?.sentCount || 0) < 3
+  if (needConfirm) { await set({ autoFound: { at: new Date().toISOString(), items: found.slice(0, remaining) } }); return { queued: found.length } }
+  await set({ autoFound: { at: new Date().toISOString(), items: [] } })
+  const job = await applyJobs(found, { maxOk: remaining, source: 'agendado' })
+  return { sent: job.results.filter((r) => r.ok && !r.already).length }
+}
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('daily-apply', { periodInMinutes: 30 }))
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create('daily-apply', { periodInMinutes: 30 }))
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'daily-apply') runDaily().catch(() => {}) })
 
 // ---- Mercado: vagas abertas por cargo (dados públicos, sob demanda, poucas requisições) ----
 const GUPY_MODE = { remoto: 'remote', hibrido: 'hybrid', presencial: 'on-site' }
@@ -411,6 +480,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { ok: true }
       }
       case 'applyjob:get': return get('applyJob', null)
+      case 'daily:status': return { log: await get('applyLog', {}), state: await get('dailyState', {}), found: await get('autoFound', null) }
+      case 'daily:run': runDaily(true); return { ok: true }
+      case 'autofound:clear': await set({ autoFound: { at: new Date().toISOString(), items: [] } }); return true
       case 'cv:set': return setJobCv(msg.url, msg.file)
       case 'job:text': return jobText(msg.url)
       case 'cv:get': return (await get('cvByUrl', {}))[cvKey(msg.url)] || null

@@ -48,14 +48,15 @@ export default function App({ user, onSignOut }) {
       }
     }
     // O anexo padrão é o PDF gerado do currículo base atual (não o arquivo antigo do cadastro).
-    const push = (resumeFile) => !cancelled && ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), answerBank: prefs.answerBank || {} })
+    const push = (resumeFile) => !cancelled && ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), answerBank: prefs.answerBank || {},
+      autoApply: prefs.autoApply || { enabled: false, catho: 10, hour: 9 }, confirmFirst: prefs.confirmFirst !== false, sentCount: apps.filter((a) => a.status && a.status !== 'Aguardando sua confirmação').length })
     const t = setTimeout(() => {
       if (!resume.trim()) { push(getLocal('resumeFile')); return }
       import('./cvPdf').then(({ basePdf }) => { const f = basePdf(resume); push({ name: f.name, type: f.type, dataUrl: f.dataUrl }) }).catch(() => push(getLocal('resumeFile')))
     }, 1500)
     return () => { cancelled = true; clearTimeout(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ext.installed, gen, prefs, skills.confirmed, resume])
+  }, [ext.installed, gen, prefs, skills.confirmed, resume, apps.length])
 
   // Pré-preenche as Configurações com o currículo (uma vez; só campos vazios).
   useEffect(() => {
@@ -491,6 +492,18 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
             <span><span className="font-medium text-slate-700">Não me candidatar a empresas onde já trabalhei</span>
               <span className="block text-xs text-slate-500">{exclusionList({ skipPastEmployers: true }, resume).past.join(', ') || 'Nenhuma empresa encontrada na experiência do currículo base.'}</span></span>
           </label>
+        </div>
+        <div className="text-sm md:col-span-2 rounded-lg border border-slate-200 p-3">
+          {(() => { const a = prefs.autoApply || { enabled: false, catho: 10, hour: 9 }; const upd = (k, v) => setPrefs((p) => ({ ...p, autoApply: { ...(p.autoApply || { enabled: false, catho: 10, hour: 9 }), [k]: v } })); return (<>
+            <label className="flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" className="h-4 w-4 accent-slate-900" checked={!!a.enabled} onChange={(e) => upd('enabled', e.target.checked)} />Candidatura automática diária</label>
+            <p className="mb-2 text-xs text-slate-500">Uma vez por dia, a partir do horário escolhido e com o Chrome aberto, a extensão busca vagas novas das suas vagas de foco e modalidades, pula ex-empregadores e vagas já enviadas, e se candidata até o limite. Questionários usam só o seu banco de respostas; o resto fica para você responder.</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2">Catho: até <input type="number" min="0" max="50" value={a.catho ?? 10} onChange={(e) => upd('catho', Math.max(0, Math.min(50, Number(e.target.value) || 0)))} className="w-16 rounded border border-slate-300 px-2 py-1" /> por dia</label>
+              <label className="flex items-center gap-2">a partir das <select value={a.hour ?? 9} onChange={(e) => upd('hour', Number(e.target.value))} className="rounded border border-slate-300 px-2 py-1">{Array.from({ length: 15 }, (_, h) => h + 7).map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
+              <span className="text-xs text-slate-400">Gupy, LinkedIn, Indeed e Sólides: em breve.</span>
+            </div>
+            <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" className="h-3.5 w-3.5 accent-slate-900" checked={prefs.confirmFirst !== false} onChange={(e) => setPrefs((p) => ({ ...p, confirmFirst: e.target.checked }))} />Pedir minha confirmação nas 3 primeiras candidaturas</label>
+          </>) })()}
         </div>
         <div className="text-sm md:col-span-2">
           <span className="mb-1 block font-medium text-slate-600">Banco de respostas de questionários</span>

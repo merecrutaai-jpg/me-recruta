@@ -52,6 +52,11 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   }, [job?.running]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!job?.results?.length) return
+    setQueue((q0) => {
+      // Vagas enviadas pelo agendamento que ainda não estão na fila entram nela.
+      const extra = job.results.filter((r) => !q0.some((x) => x.id === r.id)).map((r) => ({ ...queueItem({ url: r.url, title: r.title, company: r.company, platform: 'catho' }), id: r.id, auto: true }))
+      return [...extra, ...q0]
+    })
     setQueue((q) => q.map((it) => {
       const r = job.results.find((x) => x.id === it.id)
       if (!r || it.resultAt === r.at) return it
@@ -69,6 +74,23 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       })
     }
   }, [job?.done, job?.finishedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Vagas que o agendamento encontrou enquanto ainda pede confirmação (3 primeiras): entram na fila.
+  const [daily, setDaily] = useState(null)
+  useEffect(() => {
+    if (!ext.installed) return
+    ext.dailyStatus().then((d) => {
+      setDaily(d)
+      const items = d?.found?.items || []
+      if (items.length) {
+        setQueue((q) => [...items.filter((i) => !q.some((x) => x.id === i.id)).map((i) => ({ ...queueItem(i), id: i.id, auto: true, note: 'Encontrada pelo envio diário' })), ...q])
+        ext.clearAutoFound()
+      }
+    })
+  }, [ext.installed]) // eslint-disable-line react-hooks/exhaustive-deps
+  const auto = prefs.autoApply || { enabled: false, catho: 10, hour: 9 }
+  const todayKey = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+  const sentToday = daily?.log?.[todayKey]?.catho || 0
 
   const add = () => {
     setErr('')
@@ -101,6 +123,11 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
           {job?.running ? `Enviando ${job.done}/${job.total}…` : `Candidatar ${pending.length || ''} automaticamente`}
         </button>
       </div>
+      <p className="text-xs text-slate-500">
+        Envio diário: {auto.enabled ? `ligado — Catho até ${auto.catho}/dia a partir das ${auto.hour}h` : 'desligado (Configurações)'} · hoje: {sentToday} enviada(s) na Catho
+        {daily?.state?.lastAt && ` · última busca: ${new Date(daily.state.lastAt).toLocaleString('pt-BR')}`}
+        {auto.enabled && ext.installed && <button onClick={async () => { await ext.dailyRun(); setTimeout(() => ext.applyJobGet(), 3000) }} className="ml-2 text-sky-700 underline">rodar agora</button>}
+      </p>
       <div className="flex gap-2">
         <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Cole o link de uma vaga da Catho (ou adicione pela tela Mercado)"
           className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
