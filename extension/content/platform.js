@@ -108,7 +108,10 @@
     const title = (q('h1')?.textContent || document.title).trim().slice(0, 200)
     const main = q('main') || document.body
     const description = (window.getSelection()?.toString() || main.innerText || '').trim().slice(0, 20000)
-    return { platform: id, title, url: location.href.split('#')[0], description }
+    // Empresa: seletores conhecidos; senão o cabeçalho da vaga (título + começo da página).
+    const coEl = q('.job-details-jobs-unified-top-card__company-name, [data-company-name], [data-testid="inlineHeader-companyName"], [data-testid="company-name"], .company-name')
+    const company = (coEl?.textContent || '').trim().slice(0, 120) || `${title} ${document.title} ${(main.innerText || '').slice(0, 600)}`
+    return { platform: id, title, url: location.href.split('#')[0], description, company }
   }
 
   const host = document.createElement('div')
