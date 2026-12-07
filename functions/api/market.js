@@ -2,7 +2,7 @@
 //   mode "roles": sugere 4–6 cargos (com termos de busca) que combinam com o currículo.
 //   mode "fit":   dá a aderência (0–100) a cada cargo, usando títulos reais de vagas abertas.
 // Números de mercado (vagas, salários, modalidade) NÃO vêm da IA: vêm das vagas coletadas.
-import { json, clip, norm, requireUser, runJson } from '../../lib/ai.js'
+import { json, clip, norm, requireUser, runJson, withTimeout } from '../../lib/ai.js'
 
 // Chave sem gênero: "Engenheira de Software" e "Engenheiro(a) de Software" viram a mesma.
 const key = (s) => norm(s).replace(/\binteligencia artificial\b/g, 'ia').replace(/\bai\b/g, 'ia').replace(/[^a-z0-9#+ ]/g, ' ').split(/\s+/).filter((w) => w && !['de', 'da', 'do', 'em', 'e', 'a', 'o'].includes(w)).map((w) => (w.length > 4 ? w.replace(/(as|os|a|o)$/, '') : w)).join(' ')
@@ -38,6 +38,56 @@ export function cleanRoles(cargos) {
     if (!c.termos.length) c.termos = [c.cargo]
   }
   return out
+}
+
+// Busca da Gupy no servidor (modo híbrido, 07/12/2026):
+// O probe temporário (GET /api/probe-market, PR #14) provou que o Worker
+// alcança a API pública da Gupy (HTTP 200, 5 vagas em ~300ms) e que a
+// Catho bloqueia o datacenter (HTTP 403). Por isso SÓ a Gupy é buscada no
+// servidor; a Catho continua só com a extensão.
+// Host FIXO e termo validado: o cliente só manda o termo (jobName) — nunca
+// host ou URL (sem SSRF). Limites prudentes: até 12 termos, até 2 páginas
+// de 20 vagas por termo e modalidade (a extensão usa até 3 páginas de 100;
+// o servidor usa menos para não sobrecarregar a API pública).
+const GUPY_HOST = 'https://portal.gupy.io'
+const GUPY_LIMIT = 20
+const GUPY_PAGES = 2
+const GUPY_FETCH_TIMEOUT_MS = 10000
+const GUPY_MODES = { remoto: 'remote', hibrido: 'hybrid', presencial: 'on-site' }
+const TERM_RE = /^[\p{L}\p{N} .,\-/#+()&]+$/u
+export function validTerm(t) {
+  const s = String(t || '').trim()
+  return s.length >= 2 && s.length <= 80 && TERM_RE.test(s) ? s : null
+}
+
+function mapGupyJob(x) {
+  return { name: x.name, company: x.careerPageName, city: x.city, state: x.state, workplace: x.workplaceType, date: x.publishedDate, url: x.jobUrl, type: x.type }
+}
+
+// Busca um termo na Gupy e devolve { term, gupy } no mesmo formato que a
+// extensão devolve — o front reaproveita summarize/mergeRole sem mudanças.
+export async function fetchGupyTerm(term, modeIds = []) {
+  const seen = new Map()
+  let more = false
+  const list = modeIds.length ? modeIds : [null]
+  try {
+    for (const m of list) {
+      const wp = m ? `&workplaceType=${GUPY_MODES[m]}` : ''
+      for (let page = 0; page < GUPY_PAGES; page++) {
+        const url = `${GUPY_HOST}/api/job-search/jobs?jobName=${encodeURIComponent(term)}&limit=${GUPY_LIMIT}&offset=${page * GUPY_LIMIT}${wp}`
+        const res = await withTimeout(fetch(url, { headers: { accept: 'application/json', 'user-agent': 'MeRecruta/1.0 (+https://me-recruta.pages.dev/)' } }), GUPY_FETCH_TIMEOUT_MS)
+        if (!res.ok) throw new Error(`Gupy HTTP ${res.status}`)
+        const j = await res.json()
+        const data = Array.isArray(j?.data) ? j.data : []
+        for (const x of data) if (x?.jobUrl && !seen.has(x.jobUrl)) seen.set(x.jobUrl, x)
+        if (data.length === GUPY_LIMIT && page + 1 === GUPY_PAGES) more = true
+        if (data.length < GUPY_LIMIT) break
+      }
+    }
+    return { term, gupy: { total: seen.size, more, jobs: [...seen.values()].map(mapGupyJob) } }
+  } catch (e) {
+    return { term, gupy: { error: String(e?.message || e).slice(0, 120) } }
+  }
 }
 
 function rolesPrompt({ resume, focus, skills }) {
@@ -90,10 +140,21 @@ Responda só JSON: {"cargos":[{"cargo":"","aderencia":0,"motivo":"","fortes":[""
 }
 
 export async function onRequestPost({ request, env }) {
-  if (!env.AI && !env.GEMINI_API_KEY) return json({ error: 'ia_nao_configurada' }, 503)
   if (!(await requireUser(request))) return json({ error: 'login_necessario' }, 401)
   let body
   try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
+
+  // Modo "gupy": busca da Gupy no servidor — não precisa de IA, então fica
+  // antes do portão da IA (o modo "roles"/"fit" continua exigindo IA).
+  if (body.mode === 'gupy') {
+    const terms = [...new Set((Array.isArray(body.terms) ? body.terms : []).map(validTerm).filter(Boolean))].slice(0, 12)
+    if (!terms.length) return json({ error: 'sem_termos', message: 'Nenhum termo de busca válido para consultar a Gupy.' }, 400)
+    const modes = (Array.isArray(body.modes) ? body.modes : []).map(String).filter((m) => GUPY_MODES[m])
+    const results = await Promise.all(terms.map((t) => fetchGupyTerm(t, modes)))
+    return json({ source: 'gupy-servidor', results })
+  }
+
+  if (!env.AI && !env.GEMINI_API_KEY) return json({ error: 'ia_nao_configurada' }, 503)
   const resume = String(body.resume || '')
   if (!resume.trim()) return json({ error: 'curriculo_vazio' }, 400)
   const skills = (Array.isArray(body.skills) ? body.skills : []).map(String).slice(0, 150)

@@ -15,6 +15,7 @@ const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { date
 const ERR = {
   ia_nao_configurada: 'A IA não está ativa no site.', login_necessario: 'Sua sessão expirou. Saia e entre de novo.',
   curriculo_vazio: 'Anexe o currículo primeiro.', ia_falhou: 'A IA não respondeu agora (pode ser o limite diário gratuito). Tente mais tarde.',
+  sem_termos: 'Nenhum cargo com termo de busca válido para consultar a Gupy.',
 }
 
 async function callMarket(body) {
@@ -60,7 +61,7 @@ function mergeRole(cargo, summaries) {
 }
 
 export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
-  const [state, setState] = useStored('er.market', { roles: [], data: {}, fit: {}, at: null })
+  const [state, setState] = useStored('er.market', { roles: [], data: {}, fit: {}, at: null, sources: null })
   const [sel, setSel] = useState(() => new Set(String(prefs.roles || '').split(',').map((s) => s.trim()).filter(Boolean)))
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
@@ -90,7 +91,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
       for (const it of String(prefs.interests || '').split(/[,;]/).map((x) => x.trim()).filter((x) => ROLE_WORD.test(x))) {
         if (!roles.some((r) => sameTitle(r.cargo, it))) roles.push({ cargo: it, termos: [it], motivo: 'Interesse seu', senioridade: '', tipo: 'ampliar', evidencias: [] })
       }
-      setState({ roles: roles.slice(0, 10), data: {}, fit: {}, at: null })
+      setState({ roles: roles.slice(0, 10), data: {}, fit: {}, at: null, sources: null })
     } catch (e) { setErr(e.message) }
     setBusy('')
   }
@@ -99,14 +100,31 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
     setErr('')
     const roles = state.roles
     if (!roles.length) return
-    setBusy(`Buscando vagas abertas na Gupy e na Catho (${roles.length} cargos)…`)
     // A extensão busca até 12 termos: 1º termo de cada cargo, depois os 2º termos enquanto couber.
     const terms = [...new Set([...roles.map((r) => r.termos[0]), ...roles.map((r) => r.termos[1])].filter(Boolean))].slice(0, 12)
-    const raw = await ext.marketFetch(terms, modes)
-    if (!Array.isArray(raw)) { setErr('A extensão não respondeu. Recarregue a página e tente de novo.'); setBusy(''); return }
+    let raw
+    let sources
+    if (ext.installed) {
+      // Com a extensão: ela busca Gupy + Catho no navegador, como antes.
+      setBusy(`Buscando vagas abertas na Gupy e na Catho (${roles.length} cargos)…`)
+      raw = await ext.marketFetch(terms, modes)
+      if (!Array.isArray(raw)) { setErr('A extensão não respondeu. Recarregue a página e tente de novo.'); setBusy(''); return }
+      sources = { gupy: 'extensao', catho: true }
+    } else {
+      // Sem a extensão: o servidor busca só a Gupy (a Catho bloqueia o
+      // servidor). O formato devolvido é o mesmo da extensão, então o
+      // resumo e a aderência abaixo são reaproveitados sem mudanças.
+      setBusy(`Buscando vagas abertas na Gupy pelo servidor (${roles.length} cargos)…`)
+      try {
+        const out = await callMarket({ mode: 'gupy', terms, modes })
+        raw = out.results
+        if (!Array.isArray(raw)) throw new Error('O servidor não devolveu as vagas.')
+      } catch (e) { setErr(e.message); setBusy(''); return }
+      sources = { gupy: 'servidor', catho: false }
+    }
     const rawByTerm = Object.fromEntries(raw.map((r) => [r.term, r]))
     const data = Object.fromEntries(roles.map((r) => [r.cargo, mergeRole(r.cargo, r.termos.slice(0, 2).filter((t) => terms.includes(t)).map((t) => rawByTerm[t] && summarize(rawByTerm[t], r.cargo, modes)))]))
-    setState((s) => ({ ...s, data, at: new Date().toISOString() }))
+    setState((s) => ({ ...s, data, sources, at: new Date().toISOString() }))
     setBusy('Calculando sua aderência a cada cargo…')
     try {
       const out = await callMarket({ mode: 'fit', resume, skills: skills.confirmed, roles: roles.map((r) => ({ cargo: r.cargo, titulos: data[r.cargo]?.titles || [] })) })
@@ -153,23 +171,22 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
     </div>
   )
 
-  if (!ext.installed) {
-    return (
-      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
-        <h2 className="text-lg font-semibold text-slate-800">Mercado</h2>
-        <p>A análise de mercado lê as vagas abertas de hoje direto da Gupy e da Catho pelo seu navegador. Para isso, instale a extensão Me Recruta.</p>
-        <InstallExtension />
-      </div>
-    )
-  }
-
   return (
     <div className="space-y-6">
+      {!ext.installed && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900 shadow-sm">
+          <h3 className="font-semibold">Sem a extensão, a busca roda pelo servidor</h3>
+          <p className="mt-1">A Gupy é consultada direto pelo servidor, sem instalar nada — os números e as vagas abaixo são só da Gupy. A Catho só aparece com a extensão instalada no Chrome do computador, porque ela bloqueia consultas vindas do servidor.</p>
+          <div className="mt-3"><InstallExtension /></div>
+        </div>
+      )}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Mercado para o seu currículo</h2>
-            <p className="text-sm text-slate-500">Vagas abertas hoje na Gupy e na Catho, salários divulgados pelas empresas e a sua aderência a cada cargo.</p>
+            <p className="text-sm text-slate-500">{ext.installed
+              ? 'Vagas abertas hoje na Gupy e na Catho, salários divulgados pelas empresas e a sua aderência a cada cargo.'
+              : 'Vagas abertas hoje na Gupy (buscadas pelo servidor) e a sua aderência a cada cargo. A Catho só aparece com a extensão instalada.'}</p>
             {!allModes(modes) && <p className="mt-1 text-xs font-medium text-sky-700">Só vagas {modeLabel(modes).toLowerCase()} (Configurações). A busca na Gupy e na Catho já é feita com esse filtro.</p>}
           </div>
           <div className="flex flex-wrap gap-2">
@@ -207,6 +224,12 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
 
       {analyzed && (
         <>
+          {state.sources && (
+            <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500 shadow-sm">
+              Fontes consultadas: Gupy {state.sources.gupy === 'servidor' ? '(via servidor)' : '(via extensão)'}
+              {state.sources.catho ? ' · Catho (via extensão)' : ' · Catho não consultada — instale a extensão para incluir a Catho.'}
+            </p>
+          )}
           <div className="grid gap-4 sm:grid-cols-3">
             {[['Maior aderência', bestFit, bestFit && `${bestFit.f.aderencia}%`],
               ['Mais vagas abertas', mostJobs, mostJobs && `${mostJobs.d.openings.toLocaleString('pt-BR')} vagas`],
@@ -275,7 +298,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
                                 {(r.d?.recent || []).map((j) => (
                                   <li key={j.url} className={excludedBy(j.company, excluded) ? 'opacity-50' : ''}><a href={j.url} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline">{cleanText(j.name)}</a>
                                     {excludedBy(j.company, excluded) && <span className="ml-1 rounded bg-slate-200 px-1 text-xs text-slate-600">não candidatar: {excludedBy(j.company, excluded)}</span>}
-                                    {!excludedBy(j.company, excluded) && j.source === 'Catho' && (queue.some((x) => dedupeKey(x) === dedupeKey(queueItem({ ...j, title: j.name })))
+                                    {!excludedBy(j.company, excluded) && (j.source === 'Catho' || j.source === 'Gupy') && (queue.some((x) => dedupeKey(x) === dedupeKey(queueItem({ ...j, title: j.name })))
                                       ? <span className="ml-1 text-xs text-emerald-700">na fila</span>
                                       : <button onClick={() => enqueue(j)} title="Só adiciona esta vaga à fila — ainda não envia o currículo" className="ml-1 inline-flex items-center gap-1 rounded border border-slate-300 px-1.5 py-0.5 text-xs text-slate-700 hover:bg-slate-100"><Plus className="h-3 w-3" aria-hidden="true" />Adicionar à fila</button>)}
                                     <span className="text-xs text-slate-400"> · {j.source}{j.company ? ` · ${cleanText(j.company)}` : ' · empresa não informada na vaga'}{j.place ? ` · ${j.place}` : ''}{j.salaryText ? ` · ${j.salaryText}` : ''}</span></li>
@@ -295,7 +318,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-xs text-slate-500">
-              Dados de {fmt(state.at)}: vagas abertas na Gupy e na Catho cujo título contém o cargo (vagas de outras áreas que só citam as palavras são descartadas). Salário só das vagas da Catho que divulgam valor.
+              Dados de {fmt(state.at)}: vagas abertas {state.sources?.catho ? 'na Gupy e na Catho' : 'na Gupy (via servidor)'} cujo título contém o cargo (vagas de outras áreas que só citam as palavras são descartadas).{state.sources?.catho ? ' Salário só das vagas da Catho que divulgam valor.' : ' Sem a Catho, não há salário divulgado — só a Catho divulga valores nas vagas.'}
               Aderência estimada pela IA a partir do seu currículo. Chances = 70% aderência + 30% volume de vagas — é uma estimativa para priorizar, não garantia. “Ampliar” = cargo próximo que o currículo sustenta em parte.
             </p>
             <button disabled={!sel.size} onClick={apply} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
