@@ -2,7 +2,7 @@
 // que a extensão vai consumir na Fase 3). ?status= filtra por um dos estados
 // únicos da Fase 2. Sem as tabelas, 503 tabelas_nao_aplicadas e o navegador
 // usa a fila local.
-import { json, authUser, sbRest, tableMissing } from '../../../lib/ai.js'
+import { json, authUser, sbRest, tableMissing } from '../../lib/ai.js'
 
 export async function onRequestGet({ request }) {
   const user = await authUser(request)
