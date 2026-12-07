@@ -19,7 +19,7 @@ export async function onRequestPost({ request }) {
   if (ID_DOC_Q.test(question)) return json({ error: 'dado_pessoal', message: 'Dado pessoal: não é guardado no banco de respostas.' }, 400)
   const key = norm(question).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
   if (!key) return json({ error: 'resposta_vazia' }, 400)
-  const saved = await sbRest(request, 'qa_bank?on_conflict=user_id,key&return=representation', {
+  const saved = await sbRest(request, 'qa_bank?on_conflict=user_id,key', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
     body: { user_id: user.id, key, question: question.trim(), answer: answer.trim() },

@@ -29,4 +29,20 @@ for (const f of files) {
   }
 }
 console.log(`\ncheck-functions-imports: ${checked - bad}/${checked} imports resolvem.`)
-if (bad) { console.log('ERRO: há imports que não resolvem — o build das Functions falharia.'); process.exit(1) }
+// PostgREST não aceita `return=` como parâmetro de URL — `return=` só existe
+// como cabeçalho Prefer (que já está certo nas chamadas). Um parâmetro
+// desconhecido na URL vira filtro e `representation` não é operador válido:
+// o PostgREST devolve 400 PGRST100 "failed to parse filter (representation)"
+// em toda requisição com o parâmetro. Em 07/12/2026 isso derrubou a
+// importação, a geração do kit, a confirmação e o "aprender resposta" —
+// e a tela só mostrava "servidor indisponível".
+const SBREST_URL_RE = /sbRest\(\s*request,\s*[`'"]([^`'"]*)[`'"]/g
+let badReturn = 0, checkedUrls = 0
+for (const f of files) {
+  for (const m of readFileSync(f, 'utf8').matchAll(SBREST_URL_RE)) {
+    checkedUrls++
+    if (/[?&]return=/.test(m[1])) { console.log(`falta  ${f.replace(root + '/', '')} -> return= na URL de sbRest: ${m[1].slice(0, 90)}`); badReturn++ }
+  }
+}
+console.log(`check-sbrest-urls: ${checkedUrls - badReturn}/${checkedUrls} URLs de sbRest sem return=.`)
+if (bad || badReturn) { console.log('ERRO: há imports que não resolvem ou URLs de sbRest com return= — o build das Functions ou as chamadas ao banco falhariam.'); process.exit(1) }
