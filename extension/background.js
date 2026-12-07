@@ -296,6 +296,61 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
   return job
 }
 
+// ---- Auditoria de perfil: lê o texto do perfil em cada plataforma (somente leitura) ----
+const AUDIT_URLS = {
+  linkedin: 'https://www.linkedin.com/in/me/',
+  indeed: 'https://profile.indeed.com/',
+  gupy: 'https://portal.gupy.io/candidate/curriculum',
+  solides: 'https://perfil.vagas.solides.com.br/',
+}
+const LOGIN_HINT = /\b(Entrar|Fazer login|Sign in|Cadastrar CV|Cadastre-se)\b/
+
+async function readPageText(url, waitMs = 5000) {
+  const tab = await chrome.tabs.create({ url, active: false })
+  try {
+    await waitTabComplete(tab.id); await sleep(waitMs)
+    const [{ result } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: async () => {
+      // Rola até o fim para carregar seções preguiçosas.
+      for (let i = 0; i < 6; i++) { window.scrollTo(0, document.body.scrollHeight); await new Promise((r) => setTimeout(r, 600)) }
+      const root = document.querySelector('main') || document.body
+      return { url: location.href, text: root.innerText.slice(0, 16000), hasPassword: !!document.querySelector('input[type=password]') }
+    } }).catch(() => [{}])
+    return result || { url, text: '' }
+  } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
+}
+
+async function profileText(platform) {
+  const site = ER_SITES[platform]
+  if (!site) return { platform, error: 'plataforma desconhecida' }
+  const at = new Date().toISOString()
+  if (platform === 'catho') {
+    const r = await cathoRead()
+    if (!r?.id) return { platform, needsLogin: /login/i.test(r?.error || ''), error: r?.error || 'não consegui ler a Catho' }
+    const text = [
+      `Objetivo profissional: ${r.goal || '—'}`,
+      r.salary ? `Pretensão salarial: ${r.salary}` : '',
+      `Resumo: ${r.summary || '—'}`,
+      'Experiências:', ...(r.experiences || []).map((e) => `- ${e.role} – ${e.company}${e.period ? ` (${e.period})` : ''}${e.description ? `: ${e.description}` : ''}`),
+      'Formação:', ...(r.educations || []).map((e) => `- ${e.course} – ${e.school}${e.period ? ` (${e.period})` : ''}`),
+      'Idiomas:', ...(r.languages || []).map((l) => `- ${l.label}`),
+      r.additional ? `Informações adicionais: ${r.additional}` : '',
+    ].filter(Boolean).join('\n')
+    return { platform, text, at }
+  }
+  const page = await readPageText(AUDIT_URLS[platform])
+  const onLogin = site.loginPath?.test(new URL(page.url || AUDIT_URLS[platform]).pathname) || /auth\./.test(page.url || '') || page.hasPassword
+  const loggedOutText = (site.signedOutText || []).some((t) => (page.text || '').includes(t)) && !(site.signedInText || []).some((t) => (page.text || '').includes(t))
+  if (onLogin || (!page.text?.trim()) || (platform === 'gupy' && LOGIN_HINT.test(page.text.slice(0, 400)) && /Cadastrar CV/.test(page.text)) || loggedOutText)
+    return { platform, needsLogin: true, error: `entre na sua conta ${site.name} no navegador para eu ler o perfil` }
+  let text = page.text
+  if (platform === 'linkedin') {
+    const full = await profileFull('linkedin')
+    const sec = full?.sections || {}
+    text = `${text.slice(0, 5000)}\n\n${Object.entries(sec).map(([k, v]) => `## ${k}\n${String(v || '').slice(0, 3000)}`).join('\n\n')}`
+  }
+  return { platform, text: text.slice(0, 18000), url: page.url, at }
+}
+
 // Modalidade declarada no topo da página da vaga (o filtro de busca dos sites nem sempre acerta).
 function pageWorkModes(text) {
   const t = String(text || '')
@@ -611,6 +666,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'market:fetch': return marketFetch(msg.terms, msg.modes)
       case 'catho:read': return cathoRead()
       case 'profile:full': return profileFull(msg.platform)
+      case 'profile:text': return profileText(msg.platform)
       case 'catho:apply': {
         const cur = await get('cathoJob', null)
         if (cur?.running) return { ok: false, error: 'já existe um ajuste em andamento' }

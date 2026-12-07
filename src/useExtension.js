@@ -68,6 +68,7 @@ export default function useExtension() {
     clearAutoFound: () => request('autofound:clear'),
     applyJobGet: async () => { const j = await request('applyjob:get'); setApplyJob(j || null); return j },
     profileFull: (platform) => request('profile:full', { platform }),
+    profileText: (platform) => request('profile:text', { platform }),
     cathoRead: () => request('catho:read'),
     cathoApply: (steps) => request('catho:apply', { steps }),
     cathoJobGet: async () => { const j = await request('cathojob:get'); setCathoJob(j || null); return j },

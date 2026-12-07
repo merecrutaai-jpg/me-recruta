@@ -3,9 +3,9 @@ import { supabase, useStored } from './supabase'
 import { buildCathoPlan } from './cathoPlan'
 import { focusRole } from './linkedinAdvice'
 
-const hash = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return String(h) }
+export const hash = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return String(h) }
 
-async function structure(resume) {
+export async function structure(resume) {
   const { data } = await supabase.auth.getSession()
   const res = await fetch('/api/structure', {
     method: 'POST',

@@ -6,6 +6,7 @@ import Search from './Search'
 import Market from './Market'
 import ReconcileWatcher from './ReconcilePanel'
 import ApplyQueue from './ApplyQueue'
+import ProfileAudit from './ProfileAudit'
 import PlatformDetail from './PlatformDetail'
 import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
@@ -118,7 +119,10 @@ export default function App({ user, onSignOut }) {
         )}
         {tab === 'Mercado' && <Market ext={ext} prefs={prefs} setPrefs={setPrefs} skills={skills} resume={resume} goTo={setTab} />}
         {tab === 'Configurações' && <Prefs prefs={prefs} setPrefs={setPrefs} user={user} onSignOut={onSignOut} resume={resume} skills={skills} setSkills={setSkills} />}
-        {tab === 'Plano por plataforma' && <Plan checks={checks} setChecks={setChecks} progress={progress} />}
+        {tab === 'Plano por plataforma' && <>
+          <ProfileAudit ext={ext} prefs={prefs} resume={resume} />
+          <details className="mt-8"><summary className="cursor-pointer text-sm text-slate-600">Checklist geral por plataforma</summary><div className="mt-4"><Plan checks={checks} setChecks={setChecks} progress={progress} /></div></details>
+        </>}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
         {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
