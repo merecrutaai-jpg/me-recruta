@@ -515,8 +515,8 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
           </div>
           <span className="mt-1 block text-xs text-slate-400">Vagas de outras modalidades ficam de fora da análise e das candidaturas.</span>
         </div>
-        {L({ label: 'Pretensão mínima (R$)', children: <input type="number" className={f} value={prefs.salMin} onChange={set('salMin')} /> })}
-        {L({ label: 'Pretensão máxima (R$)', children: <input type="number" className={f} value={prefs.salMax} onChange={set('salMax')} /> })}
+        {L({ label: 'Salário mínimo que aceito (R$)', children: <input type="number" className={f} value={prefs.salMin} onChange={set('salMin')} /> })}
+        {L({ label: 'Pretensão ideal (R$)', children: <input type="number" className={f} value={prefs.salMax} onChange={set('salMax')} /> })}
         {L({ label: 'Empresas excluídas (separe por vírgula)', wide: true, children: <textarea rows={2} className={f} placeholder="ou deixe vazio" value={prefs.blocked} onChange={set('blocked')} /> })}
         <div className="text-sm md:col-span-2">
           <label className="flex items-start gap-2">
