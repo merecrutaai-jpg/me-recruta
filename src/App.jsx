@@ -1,3 +1,4 @@
+import { Play, Pause } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { PLATFORMS, STATUS } from './platforms'
 import Generate from './Generate'
@@ -608,7 +609,7 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills, ba
                   {p.ready ? (
                     <span className="flex items-center gap-3">
                       <label className="flex items-center gap-1 text-xs">até <input type="number" min="0" max="50" value={c.limit} onChange={(e) => plat(p.id, { limit: Math.max(0, Math.min(50, Number(e.target.value) || 0)) })} className="w-14 rounded border border-slate-300 px-1.5 py-0.5" /> por dia</label>
-                      <button type="button" onClick={() => plat(p.id, { on: !c.on })} className={`rounded-full px-3 py-1 text-xs font-medium ${c.on && a.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{c.on ? (a.enabled ? 'Ligado · pausar' : 'Ligado (geral desligado)') : 'Pausado · retomar'}</button>
+                      <button type="button" onClick={() => plat(p.id, { on: !c.on })} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${c.on && a.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{c.on ? (a.enabled ? <><Pause className="h-3 w-3" aria-hidden="true" />Ligado · pausar</> : 'Ligado (geral desligado)') : <><Play className="h-3 w-3" aria-hidden="true" />Pausado · retomar</>}</button>
                     </span>
                   ) : <span className="text-xs text-slate-400">em breve</span>}
                 </li>) })}

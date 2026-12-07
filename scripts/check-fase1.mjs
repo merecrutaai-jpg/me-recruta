@@ -101,7 +101,7 @@ check('ApplyQueue: Preparar fila + Abrir próxima vaga', /Preparar fila/.test(aq
 check('ApplyQueue: rótulo novo Baixar / copiar kit', /Baixar \/ copiar kit/.test(aq) && !/Currículo desta vaga/.test(aq))
 check('ApplyQueue: sem Iniciar envio', !/Iniciar envio/.test(aq))
 check('ApplyQueue: import por link ou texto colado', /Colar texto da vaga/.test(aq) && /importJob/.test(aq))
-check('ApplyQueue: extensão virou opcional', /Enviar com a extensão/.test(aq) && /não precisa de extensão/.test(aq))
+check('ApplyQueue: extensão virou opcional', /Enviar .*currículos/.test(aq) && /não precisa de extensão/.test(aq))
 const usg = file('src/Usage.jsx')
 check('Usage: prefere a contagem do servidor', /getServerUsage/.test(usg) && /contagem do servidor/.test(usg))
 
