@@ -19,7 +19,16 @@
   }
 
   const byIds = (ids) => String(ids || '').split(/\s+/).map((id) => document.getElementById(id)?.innerText || '').join(' ')
-  const optText = (r) => clean(r.labels?.[0]?.innerText || byIds(r.getAttribute('aria-labelledby')) || r.getAttribute('aria-label') || r.value)
+  const optText = (r) => {
+    const own = clean(r.labels?.[0]?.innerText || byIds(r.getAttribute('aria-labelledby')))
+    if (own) return own
+    let n = r.parentElement
+    for (let i = 0; i < 4 && n; i++, n = n.parentElement) {
+      if (n.querySelectorAll('input[type=radio], input[type=checkbox]').length > 1) break
+      const t = clean(n.innerText); if (t) return t
+    }
+    return clean(r.getAttribute('aria-label') || (r.value !== 'on' ? r.value : ''))
+  }
   // Sem <label>: usa a 1ª linha de texto do bloco ao redor do campo.
   function ctxLabel(el) {
     let n = el

@@ -15,7 +15,7 @@ const CONF = { alta: 'bg-emerald-100 text-emerald-800', parcial: 'bg-amber-100 t
 // Responder um questionário: sugestões com evidência do currículo/Configurações; a pessoa revisa e envia.
 export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onClose }) {
   const bank = prefs.answerBank || {}
-  const [ans, setAns] = useState(() => Object.fromEntries(item.questions.map((q) => [q.id, item.answers?.[q.id] || bank[qkey(q.label)] || ''])))
+  const [ans, setAns] = useState(() => Object.fromEntries(item.questions.map((q) => [q.id, item.answers?.[q.id] || bank[qkey(q.label)] || (q.sensitive ? '' : q.prefilled) || ''])))
   const [sug, setSug] = useState({})
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -58,6 +58,7 @@ export default function AnswerPanel({ item, prefs, setPrefs, resume, onSend, onC
             return (
               <div key={q.id}>
                 <label className="mb-1 block font-medium text-slate-700" htmlFor={`a-${q.id}`}>{q.label}
+                  {q.prefilled && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">o site já tinha preenchido “{q.prefilled}” (de uma candidatura antiga): confira</span>}
                   {q.idDoc && <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-xs font-medium text-rose-800">dado pessoal: só você responde, não é guardado</span>}
                   {!q.idDoc && q.sensitive && <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-800">dado pessoal: só você responde</span>}</label>
                 {q.kind === 'multipla' && q.options?.length ? (

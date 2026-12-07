@@ -33,12 +33,44 @@
     }
     return ''
   }
+  // Texto da opção: <label> com texto; senão o menor bloco ao redor que contém só esta opção
+  // (o LinkedIn põe o "Sim"/"Não" fora do <label> vazio e repete a pergunta no aria-label).
   function optionText(r) {
-    return tidy(r.labels?.[0]?.innerText || byIds(r.getAttribute('aria-labelledby')) || r.getAttribute('aria-label') || (r.nextElementSibling?.innerText) || r.parentElement?.innerText || r.value)
+    const own = tidy(r.labels?.[0]?.innerText || byIds(r.getAttribute('aria-labelledby')))
+    if (own) return own
+    let n = r.parentElement
+    for (let i = 0; i < 4 && n; i++, n = n.parentElement) {
+      if ([...n.querySelectorAll('input[type=radio], input[type=checkbox]')].length > 1) break
+      const t = tidy(n.innerText)
+      if (t) return t
+    }
+    return tidy(r.getAttribute('aria-label') || (r.value !== 'on' ? r.value : ''))
   }
   const labelOf = (el) => tidy(el.labels?.[0]?.innerText || el.getAttribute('aria-label') || byIds(el.getAttribute('aria-labelledby')) || el.closest('fieldset')?.querySelector('legend')?.innerText) || contextLabel(el)
 
   // Campos obrigatórios ainda vazios desta página.
+  function prefilledQuestions(root) {
+    const out = [], seen = new Set()
+    for (const el of root.querySelectorAll('input[type=text], input[type=number], input:not([type]), textarea, input[type=radio]:checked')) {
+      if (el.type === 'radio') {
+        if (seen.has(el.name)) continue
+        seen.add(el.name)
+        const radios = [...root.querySelectorAll(`input[type=radio][name="${CSS.escape(el.name)}"]`)]
+        const box = el.closest('fieldset') || radios.reduce((a, r) => { let x = a; while (x && !x.contains(r)) x = x.parentElement; return x }, radios[0]?.parentElement)
+        if (!box || /\.(pdf|docx?)\b/i.test(box.innerText)) continue
+        const label = tidy(el.closest('fieldset')?.querySelector('legend')?.innerText) || contextLabel(box, radios)
+        if (!/\?$/.test(label)) continue
+        out.push({ el: box, label, kind: 'escolha', options: radios.map(optionText), prefilled: optionText(el) })
+        continue
+      }
+      if (!visible(el) || !String(el.value || '').trim()) continue
+      const label = labelOf(el)
+      if (!/\?$/.test(label)) continue // só perguntas; contato (e-mail, celular) fica como está
+      out.push({ el, label, kind: el.type === 'number' ? 'numero' : 'texto', options: [], prefilled: String(el.value).trim() })
+    }
+    return out.map((f) => ({ ...f, id: norm(f.label).slice(0, 120), idDoc: ID_DOC.test(f.label), sensitive: ID_DOC.test(f.label) || SENSITIVE.test(f.label) }))
+  }
+
   function emptyFields(root) {
     const out = []
     const seenGroups = new Set()
@@ -137,6 +169,12 @@
       const qs = emptyFields(root)
       const missing = []
       for (const q of qs) { const a = answerFor(q, answers); if (a == null || !fill(q, a)) missing.push(q); else asked.push(q.id) }
+      // Respostas que o LinkedIn já preenche sozinho (de candidaturas antigas) não foram conferidas
+      // pela pessoa: sem resposta aprovada no Me Recruta, a candidatura volta para ela revisar.
+      for (const q of prefilledQuestions(root)) {
+        const a = answerFor(q, answers)
+        if (a == null) { qs.push(q); missing.push(q) } else if (norm(a) !== norm(q.prefilled)) { if (fill(q, a)) asked.push(q.id); else { qs.push(q); missing.push(q) } }
+      }
       if (missing.length) {
         const questions = qs.map(({ el, ...q }) => q)
         await discard()
