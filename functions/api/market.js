@@ -90,7 +90,7 @@ Responda só JSON: {"cargos":[{"cargo":"","aderencia":0,"motivo":"","fortes":[""
 }
 
 export async function onRequestPost({ request, env }) {
-  if (!env.AI) return json({ error: 'ia_nao_configurada' }, 503)
+  if (!env.AI && !env.GEMINI_API_KEY) return json({ error: 'ia_nao_configurada' }, 503)
   if (!(await requireUser(request))) return json({ error: 'login_necessario' }, 401)
   let body
   try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
@@ -109,8 +109,8 @@ export async function onRequestPost({ request, env }) {
       })
       const focus = clip(body.focus, 120)
       const [main, extra] = await Promise.allSettled([
-        runJson(env.AI, rolesPrompt({ resume, focus, skills }), { maxTokens: 1500 }),
-        body.stretch === false ? Promise.resolve(null) : runJson(env.AI, stretchPrompt({ resume, interests: clip(body.interests, 200), skills, exclude: focus ? [focus] : [] }), { maxTokens: 1200 }),
+        runJson(env, rolesPrompt({ resume, focus, skills }), { maxTokens: 1500 }),
+        body.stretch === false ? Promise.resolve(null) : runJson(env, stretchPrompt({ resume, interests: clip(body.interests, 200), skills, exclude: focus ? [focus] : [] }), { maxTokens: 1200 }),
       ])
       if (main.status !== 'fulfilled') throw main.reason
       const model = main.value.model
@@ -127,7 +127,7 @@ export async function onRequestPost({ request, env }) {
       // Lotes de 2 cargos em paralelo: um pedido só com 5–6 cargos passa do tempo limite.
       const chunks = []
       for (let i = 0; i < roles.length; i += 2) chunks.push(roles.slice(i, i + 2))
-      const outs = await Promise.allSettled(chunks.map((ch) => runJson(env.AI, fitPrompt({ resume, skills, roles: ch }), { maxTokens: 1200 })))
+      const outs = await Promise.allSettled(chunks.map((ch) => runJson(env, fitPrompt({ resume, skills, roles: ch }), { maxTokens: 1200 })))
       if (!outs.some((o) => o.status === 'fulfilled')) throw outs[0].reason
       const model = outs.find((o) => o.status === 'fulfilled').value.model
       const byName = new Map()

@@ -53,14 +53,14 @@ export function validate(resume, data) {
 }
 
 export async function onRequestPost({ request, env }) {
-  if (!env.AI) return json({ error: 'ia_nao_configurada' }, 503)
+  if (!env.AI && !env.GEMINI_API_KEY) return json({ error: 'ia_nao_configurada' }, 503)
   if (!(await requireUser(request))) return json({ error: 'login_necessario' }, 401)
   let body
   try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
   const resume = String(body.resume || '')
   if (!resume.trim()) return json({ error: 'curriculo_vazio' }, 400)
   try {
-    const { model, data } = await runJson(env.AI, prompt(resume), { maxTokens: 3500 })
+    const { model, data } = await runJson(env, prompt(resume), { maxTokens: 3500 })
     return json({ model, ...validate(resume, data) })
   } catch (e) {
     return json({ error: 'ia_falhou', message: String(e?.message || e).slice(0, 200) }, 502)

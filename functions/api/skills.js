@@ -33,7 +33,7 @@ Responda APENAS com JSON válido, sem texto antes ou depois:
 }
 
 export async function onRequestPost({ request, env }) {
-  if (!env.AI) return json({ error: 'ia_nao_configurada', message: 'Ative o Workers AI (binding "AI") no projeto Pages.' }, 503)
+  if (!env.AI && !env.GEMINI_API_KEY) return json({ error: 'ia_nao_configurada', message: 'Ative o Workers AI (binding "AI") ou cadastre a chave do Gemini (secret GEMINI_API_KEY) no projeto Pages.' }, 503)
 
   if (!(await requireUser(request))) return json({ error: 'login_necessario' }, 401)
 
@@ -41,7 +41,9 @@ export async function onRequestPost({ request, env }) {
   try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
 
   // Diagnóstico: mede quais modelos respondem e em quanto tempo (prompt mínimo).
+  // O ping é só do Workers AI (usa env.AI.run); sem o binding, informa isso.
   if (body.ping) {
+    if (!env.AI) return json({ ping: MODELS.map((model) => ({ model, ok: false, error: 'Workers AI não configurado' })) })
     const res = await Promise.all(MODELS.map(async (model) => {
       const t = Date.now()
       try {
@@ -59,7 +61,7 @@ export async function onRequestPost({ request, env }) {
   if (!linkedinSkills.length) return json({ error: 'lista_vazia' }, 400)
 
   let result
-  try { result = await runJson(env.AI, buildPrompt(input)) } catch (e) {
+  try { result = await runJson(env, buildPrompt(input)) } catch (e) {
     return json({ error: 'ia_falhou', message: String(e?.message || e).slice(0, 200) }, 502)
   }
 

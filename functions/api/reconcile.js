@@ -158,7 +158,7 @@ export function compare(resume, platformText, data) {
 }
 
 export async function onRequestPost({ request, env }) {
-  if (!env.AI) return json({ error: 'ia_nao_configurada' }, 503)
+  if (!env.AI && !env.GEMINI_API_KEY) return json({ error: 'ia_nao_configurada' }, 503)
   if (!(await requireUser(request))) return json({ error: 'login_necessario' }, 401)
   let body
   try { body = await request.json() } catch { return json({ error: 'json_invalido' }, 400) }
@@ -177,9 +177,9 @@ export async function onRequestPost({ request, env }) {
   }
   try {
     const jobs = [
-      need.experience ? runJson(env.AI, PROMPTS.experience(sections.experience), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
-      need.education ? runJson(env.AI, PROMPTS.education(eduText), { maxTokens: 1200, perModelMs: 45000, totalMs: 80000 }) : null,
-      need.certifications ? runJson(env.AI, PROMPTS.certifications(certText), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
+      need.experience ? runJson(env, PROMPTS.experience(sections.experience), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
+      need.education ? runJson(env, PROMPTS.education(eduText), { maxTokens: 1200, perModelMs: 45000, totalMs: 80000 }) : null,
+      need.certifications ? runJson(env, PROMPTS.certifications(certText), { maxTokens: 1500, perModelMs: 45000, totalMs: 80000 }) : null,
     ]
     const outs = await Promise.allSettled(jobs.map((j) => j || Promise.resolve(null)))
     if (!li && !outs.some((o) => o.status === 'fulfilled' && o.value)) throw outs.find((o) => o.status === 'rejected')?.reason || new Error('sem resposta')
