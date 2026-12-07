@@ -151,6 +151,34 @@ export function failureReason(r = {}) {
   return { code: 'falha', message: 'O envio falhou sem motivo informado pela plataforma.' }
 }
 
+// Travamento "Respostas prontas: enviando…" (fix-fila-travada-enviando,
+// 07/12/2026): a nota é escrita quando o envio é aceito e carimbada com
+// sendingAt. Sem job em andamento, um item com essa nota e mais de 30 min —
+// ou sem carimbo (nota escrita antes desta correção, como as 5 vagas travadas
+// de Indeed) — está parado: volta para a fila com o motivo e o botão
+// "Tentar de novo", sem apagar nada. Puro e testável em Node.
+export const SENDING_NOTE = 'Respostas prontas: enviando…'
+export const STUCK_AFTER_MS = 30 * 60 * 1000
+export function isStuckSending(item, nowMs = Date.now()) {
+  if (item?.note !== SENDING_NOTE) return false
+  const sentAt = item.sendingAt ? Date.parse(item.sendingAt) : NaN
+  if (!Number.isNaN(sentAt) && nowMs - sentAt <= STUCK_AFTER_MS) return false
+  if (item.resultAt && !Number.isNaN(sentAt) && Date.parse(item.resultAt) >= sentAt) return false
+  return true
+}
+export function recoverStuckSending(item) {
+  return { ...item, sendingAt: undefined, note: '', failure: { code: 'envio-sem-resultado', message: 'O envio não registrou resultado desta vaga. Tente de novo.' } }
+}
+
+// Fechar o loop (fix-fila-travada-enviando): quando o job termina, os itens
+// do lote enviado que não têm resultado — e não estão mais pendentes — viram
+// não-enviada. Itens ainda pendentes (parada manual ou limite) não são falha.
+export function missingBatchResults(batchIds, job) {
+  const resultIds = new Set((job?.results || []).map((r) => r.id))
+  const pendingIds = new Set((job?.pending || []).map((p) => p.id))
+  return (batchIds || []).filter((id) => !resultIds.has(id) && !pendingIds.has(id))
+}
+
 // Confirmação em 1 clique (plano, §4). 'enviada' cria também o registro em
 // Candidaturas (ver appRecord); 'pulada' guarda o motivo; 'voce' pede ajuda.
 export function confirmOutcome(item, outcome, note = '') {
