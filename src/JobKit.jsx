@@ -32,7 +32,9 @@ export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, o
             <div>
               <h3 className="text-lg font-semibold">Kit da vaga</h3>
               <p className="text-sm text-slate-500">
-                <a href={job?.url} target="_blank" rel="noreferrer" className="text-sky-700 underline">{cleanText(job?.title) || 'Vaga'}</a>
+                {job?.url
+                  ? <a href={job.url} target="_blank" rel="noreferrer" className="text-sky-700 underline">{cleanText(job?.title) || 'Vaga'}</a>
+                  : <span>{cleanText(job?.title) || 'Vaga'}</span>}
                 {job?.company ? ` — ${cleanText(job.company)}` : ' — empresa não informada na vaga'}
               </p>
             </div>
@@ -62,7 +64,7 @@ export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, o
                 {kit.pdf_url
                   ? <a href={kit.pdf_url} target="_blank" rel="noreferrer" className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white">Baixar PDF do kit</a>
                   : <button onClick={onDownloadLocal} className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white">Baixar PDF do kit</button>}
-                <button onClick={onOpenJob} className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 font-medium text-sky-800">Abrir vaga em nova aba →</button>
+                {job?.url && <button onClick={onOpenJob} className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 font-medium text-sky-800">Abrir vaga em nova aba →</button>}
               </div>
               {/* Dica do Pipo quando o kit está pronto. */}
               <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-emerald-900">
@@ -101,8 +103,18 @@ export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, o
               </div>
             </>
           )}
-          {!loading && !error && !kit && (
-            <p className="text-slate-500">Este kit ainda não foi preparado. Toque em “Preparar fila” na aba Candidaturas — leva segundos por vaga e respeita os limites do dia.</p>
+          {/* Sem kit: o botão de PDF local existe aqui também — o texto de
+              erro acima promete "Baixar PDF do kit" abaixo, e antes esse
+              botão só existia com o kit pronto, então o diálogo ficava sem
+              nenhuma ação além de "Fechar". */}
+          {!loading && !kit && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <button onClick={onDownloadLocal} className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white">Baixar PDF do kit</button>
+                {job?.url && <button onClick={onOpenJob} className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 font-medium text-sky-800">Abrir vaga em nova aba →</button>}
+              </div>
+              {!error && <p className="text-slate-500">Este kit ainda não foi preparado. Toque em “Preparar fila” na aba Candidaturas — leva segundos por vaga e respeita os limites do dia.</p>}
+            </div>
           )}
         </div>
       </div>
