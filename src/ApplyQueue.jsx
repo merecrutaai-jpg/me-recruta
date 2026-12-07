@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Pause, Square, RotateCcw, FileText, Send } from 'lucide-react'
 import { supabase, useStored } from './supabase'
 import { cleanText } from './text'
@@ -16,7 +16,7 @@ import {
   QUEUE_STATUSES, QUEUE_LABEL, QUEUE_TONE,
   normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
   confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
-  applyPrepareResults,
+  applyPrepareResults, SENDING_NOTE, isStuckSending, recoverStuckSending, missingBatchResults,
 } from './queue'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
@@ -85,6 +85,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     } catch (e) { setErr(e.message) }
   }
   const job = ext.applyJob
+  const lastBatchRef = useRef([]) // ids do último lote enviado por start()
+  const handledFinishedAtRef = useRef(null) // finishedAt já fechado pelo fix 4
   const excluded = exclusionList(prefs, resume).all
   const sent = apps.filter((a) => a.status && a.status !== 'Aguardando sua confirmação').length
   const needConfirm = prefs.confirmFirst !== false && sent < 3
@@ -126,6 +128,54 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       })
     }
   }, [job?.done, job?.finishedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fechar o loop (fix-fila-travada-enviando): quando o job termina, os itens
+  // do lote enviado que não têm resultado — e não estão mais pendentes — não
+  // podem ficar com "enviando…" para sempre: viram não-enviada com o motivo.
+  // Itens ainda pendentes (parada manual ou limite) não são falha: se o envio
+  // foi parado, só têm a nota revertida. Roda mesmo com zero resultados.
+  useEffect(() => {
+    if (!job?.finishedAt || job?.running || !lastBatchRef.current.length) return
+    if (handledFinishedAtRef.current === job.finishedAt) return
+    handledFinishedAtRef.current = job.finishedAt
+    const batch = lastBatchRef.current
+    lastBatchRef.current = []
+    const missing = missingBatchResults(batch, job)
+    const pendingIds = new Set((job.pending || []).map((p) => p.id))
+    setQueue((q) => q.map((it) => {
+      if (!batch.includes(it.id)) return it
+      if (job.stopped || pendingIds.has(it.id)) {
+        if (it.note !== SENDING_NOTE) return it
+        return { ...it, sendingAt: undefined, note: 'Respostas prontas — tente enviar de novo.' }
+      }
+      if (!missing.includes(it.id)) return it
+      return { ...it, status: 'nao-enviada', sendingAt: undefined, note: '', failure: { code: 'envio-sem-resultado', message: 'O envio terminou sem registrar o resultado desta vaga. Tente de novo.' } }
+    }))
+  }, [job?.finishedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Recuperação de "enviando" parado (fix-fila-travada-enviando): sem job em
+  // andamento, um item com a nota "enviando…" há mais de 30 min — ou sem
+  // carimbo (nota escrita antes desta correção, como as 5 vagas travadas de
+  // Indeed) — está parado: volta para a fila com o motivo e o botão
+  // "Tentar de novo", sem apagar nada. No celular (sem extensão) nenhum envio
+  // pode estar em andamento; no computador espera-se consultar o job da
+  // extensão uma vez (jobKnown) para não desfazer um envio que acabou de começar.
+  const [jobKnown, setJobKnown] = useState(false)
+  useEffect(() => {
+    if (!ext.installed) return
+    let alive = true
+    ext.applyJobGet().finally(() => { if (alive) setJobKnown(true) })
+    return () => { alive = false }
+  }, [ext.installed]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (job?.running) return
+    if (ext.installed && !jobKnown) return
+    setQueue((q0) => {
+      let changed = false
+      const q = q0.map((it) => (isStuckSending(it) ? (changed = true, recoverStuckSending(it)) : it))
+      return changed ? q : q0
+    })
+  }, [job?.running, job?.finishedAt, ext.installed, jobKnown]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Vagas que o agendamento encontrou enquanto ainda pede confirmação (3 primeiras): entram na fila.
   const [daily, setDaily] = useState(null)
@@ -323,10 +373,12 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     const blocked = items.filter((i) => excludedBy(i.company, excluded))
     if (blocked.length) setQueue((q) => q.map((x) => (blocked.some((b) => b.id === x.id) ? { ...x, status: 'pulada', skipReason: `não candidatar: ${excludedBy(x.company, excluded)}`, note: `não candidatar: ${excludedBy(x.company, excluded)}` } : x)))
     const go = items.filter((i) => !blocked.includes(i))
-    if (!go.length) return
+    if (!go.length) return undefined
     const r = await ext.applyJobs(go)
     if (!r?.ok) setErr(r?.error || 'A extensão não respondeu. Atualize a extensão (versão 0.9 ou mais nova).')
+    else lastBatchRef.current = go.map((i) => i.id)
     await ext.applyJobGet()
+    return r
   }
 
   return (
@@ -479,7 +531,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                             <button onClick={() => confirmManual(q, 'voce', 'Precisa de ajuda — revise as respostas ou a vaga.')} className="rounded border border-amber-300 px-2 py-0.5 text-xs text-amber-800">Precisa de ajuda</button>
                           </>
                         )}
-                        {q.status !== 'fila' && q.status !== 'kit' && q.status !== 'enviada' && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '', failure: undefined, skipReason: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
+                        {(q.status !== 'fila' && q.status !== 'kit' && q.status !== 'enviada' || q.failure) && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '', failure: undefined, skipReason: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
                         <button onClick={() => setQueue((x) => x.filter((y) => y.id !== q.id))} className="text-xs text-slate-400 hover:text-red-600">Tirar</button>
                       </span>
                     </li>
@@ -509,16 +561,27 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
 
       {answering && (
         <AnswerPanel item={answering} prefs={prefs} setPrefs={setPrefs} resume={resume} onClose={() => setAnswering(null)}
-          onSend={(answers) => {
-            const it = { ...answering, answers, status: 'fila', note: 'Respostas prontas: enviando…' }
-            setQueue((x) => x.map((y) => (y.id === it.id ? it : y))); setAnswering(null)
+          onSend={async (answers) => {
+            const it = { ...answering, answers }
+            // Salva as respostas primeiro, sem prometer envio: a nota
+            // "enviando…" só é escrita depois que a extensão aceitar o envio
+            // (fix-fila-travada-enviando) — antes, uma recusa deixava a nota
+            // presa para sempre, sem resultado e sem "Tentar de novo".
+            setQueue((x) => x.map((y) => (y.id === it.id ? { ...y, answers } : y)))
+            setAnswering(null)
             // Sem extensão não há envio automático: as respostas ficam prontas
             // no item (e no banco, se marcado) para candidatar manualmente.
             if (!ext.installed) {
               setQueue((x) => x.map((y) => (y.id === it.id ? { ...it, status: 'kit', note: 'Respostas prontas — abra a vaga e candidate-se manualmente.' } : y)))
               return
             }
-            start([it])
+            const r = await start([it])
+            if (r === undefined) return // empresa excluída — o start já marcou como pulada
+            if (r?.ok) {
+              setQueue((x) => x.map((y) => (y.id === it.id ? { ...y, status: 'fila', note: 'Respostas prontas: enviando…', sendingAt: new Date().toISOString() } : y)))
+            } else {
+              setQueue((x) => x.map((y) => (y.id === it.id ? { ...y, status: 'kit', note: 'Respostas prontas — tente enviar de novo.' } : y)))
+            }
           }} />
       )}
       {confirm && (

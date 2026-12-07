@@ -371,25 +371,36 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual', resume = 
       job.current = `${it.title}${it.company ? ` — ${it.company}` : ''}`
       job.pending = items.slice(k)
       await set({ applyJob: { ...job } })
-      let r = await runItem(it, profile, accepted)
-      // Questionário: a IA responde (regras fixas + currículo) e a candidatura é refeita sozinha.
+      // Uma exceção num item não pode travar a fila inteira
+      // (fix-fila-travada-enviando): o item vira não-enviada com o motivo e o
+      // loop continua com os demais — antes, a exceção escapava o `for` e o
+      // `finally` zerava `pending`, deixando os itens sem resultado e sem
+      // o que retomar.
+      let r = null
       let autoAnswers = []
-      if (r?.needs === 'questionario' && r.questions?.length && !r.unknownFormat) {
-        job.current = `${it.title} — respondendo o questionário com a IA`
-        await set({ applyJob: { ...job } })
-        const qs = r.questions.filter((q) => !(it.answers || {})[q.id])
-        const res = qs.length ? await askApp('answers', { job: `${it.title} ${it.company || ''}\n${r.jobText || it.jobText || ''}`, questions: qs }) : { respostas: [] }
-        autoAnswers = res?.respostas || []
-        const byId = { ...(it.answers || {}) }
-        for (const a of autoAnswers) if (a.resposta) byId[a.id] = a.resposta
-        const still = r.questions.filter((q) => !byId[q.id])
-        if (res?.error) r = { ...r, error: `não consegui gerar as respostas: ${res.error}` }
-        else if (still.length) r = { ...r, error: `sem resposta verdadeira para: ${still.map((q) => `“${q.label}” (${(autoAnswers.find((a) => a.id === q.id) || {}).motivo || 'sem resposta'})`).join('; ')}` }
-        else {
-          await sleep(2000)
-          r = await runItem({ ...it, answers: byId }, profile, accepted)
-          if (r?.needs === 'questionario') r = { ...r, error: 'o formulário pediu mais perguntas depois das respostas' }
+      try {
+        r = await runItem(it, profile, accepted)
+        // Questionário: a IA responde (regras fixas + currículo) e a candidatura é refeita sozinha.
+        if (r?.needs === 'questionario' && r.questions?.length && !r.unknownFormat) {
+          job.current = `${it.title} — respondendo o questionário com a IA`
+          await set({ applyJob: { ...job } })
+          const qs = r.questions.filter((q) => !(it.answers || {})[q.id])
+          const res = qs.length ? await askApp('answers', { job: `${it.title} ${it.company || ''}\n${r.jobText || it.jobText || ''}`, questions: qs }) : { respostas: [] }
+          autoAnswers = res?.respostas || []
+          const byId = { ...(it.answers || {}) }
+          for (const a of autoAnswers) if (a.resposta) byId[a.id] = a.resposta
+          const still = r.questions.filter((q) => !byId[q.id])
+          if (res?.error) r = { ...r, error: `não consegui gerar as respostas: ${res.error}` }
+          else if (still.length) r = { ...r, error: `sem resposta verdadeira para: ${still.map((q) => `“${q.label}” (${(autoAnswers.find((a) => a.id === q.id) || {}).motivo || 'sem resposta'})`).join('; ')}` }
+          else {
+            await sleep(2000)
+            r = await runItem({ ...it, answers: byId }, profile, accepted)
+            if (r?.needs === 'questionario') r = { ...r, error: 'o formulário pediu mais perguntas depois das respostas' }
+          }
         }
+      } catch (e) {
+        r = { ok: false, error: `erro ao enviar esta vaga: ${String(e?.message || e || 'erro desconhecido')}` }
+        autoAnswers = []
       }
       job.done += 1
       // Fase 3: confirma no servidor (mesma fila do app) — sem registro
@@ -401,7 +412,7 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual', resume = 
       }
       job.results.push({ id: it.id, platform: it.platform, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, confirmedMode: 'extension', serverConfirmed: !!r?.serverConfirmed, autoAnswers: autoAnswers.map((a) => ({ label: a.label, resposta: a.resposta, motivo: a.motivo })), error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
       job.pending = items.slice(k + 1)
-      if (r?.ok && !r.already) { okCount++; job.okCount = okCount; await bumpLog(it.platform) }
+      if (r?.ok && !r.already) { okCount++; job.okCount = okCount; try { await bumpLog(it.platform) } catch { /* o log não pode travar a fila */ } }
       await set({ applyJob: { ...job } })
       if (r?.ok) {
         const jobs = await get('jobs', [])
@@ -415,7 +426,11 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual', resume = 
     }
   } finally {
     job.running = false; job.paused = false; job.current = ''; job.finishedAt = new Date().toISOString()
-    if (!job.stopped) job.pending = []
+    // Não zerar `pending` (fix-fila-travada-enviando): ele já reflete o que
+    // não foi processado — items.slice(k) no início de cada volta,
+    // items.slice(k + 1) depois de cada item, [] quando a fila terminou.
+    // Zerar aqui escondia os itens sem resultado e o `resumeQueue` não tinha
+    // o que retomar.
     await set({ applyJob: { ...job }, applyCtl: 'run' })
     await closeAppTab()
     loopAlive = false
