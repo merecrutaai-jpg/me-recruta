@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useStored } from './supabase'
 import { exclusionList, excludedBy } from './exclusions'
 import { acceptedModes, modeLabel } from './workModes'
+import AnswerPanel from './AnswerPanel'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
 // modalidade, clica em "Quero me candidatar", recusa ofertas pagas e para em questionário/login.
@@ -16,11 +17,12 @@ export function queueItem({ url, title, company, modes, platform }) {
   return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString() }
 }
 
-export default function ApplyQueue({ ext, prefs, apps, setApps, resume }) {
+export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume }) {
   const [queue, setQueue] = useStored(QUEUE_KEY, [])
   const [link, setLink] = useState('')
   const [err, setErr] = useState('')
   const [confirm, setConfirm] = useState(null) // itens aguardando o "pode enviar"
+  const [answering, setAnswering] = useState(null)
   const job = ext.applyJob
   const excluded = exclusionList(prefs, resume).all
   const sent = apps.filter((a) => a.status && a.status !== 'Aguardando sua confirmação').length
@@ -38,8 +40,8 @@ export default function ApplyQueue({ ext, prefs, apps, setApps, resume }) {
       const r = job.results.find((x) => x.id === it.id)
       if (!r || it.resultAt === r.at) return it
       const status = r.ok ? (r.already ? 'ja' : 'enviada') : r.skipped ? 'pulada' : r.needs ? 'voce' : 'erro'
-      const note = r.ok ? (r.evidence || '') : r.needs === 'questionario' ? 'A vaga tem questionário: responda na página da vaga.' : r.needs === 'login' ? 'A plataforma pediu login/cadastro.' : r.error
-      return { ...it, status, note, questions: r.questions || [], resultAt: r.at }
+      const note = r.ok ? `${r.evidence || ''}${r.answered ? ' (com as suas respostas ao questionário)' : ''}` : r.needs === 'questionario' ? (r.unknownFormat ? 'A vaga tem um questionário num formato que o sistema ainda não preenche: responda na página da vaga.' : 'A vaga tem questionário: clique em Responder.') : r.needs === 'login' ? 'A plataforma pediu login/cadastro.' : r.error
+      return { ...it, status, note, questions: r.questions?.length ? r.questions : it.questions || [], unknownFormat: !!r.unknownFormat, resultAt: r.at }
     }))
     const ok = job.results.filter((r) => r.ok && !r.already)
     if (ok.length) {
@@ -99,10 +101,11 @@ export default function ApplyQueue({ ext, prefs, apps, setApps, resume }) {
                 {q.company && <span className="text-slate-500"> · {q.company}</span>}
                 {!AUTO[q.platform] && <span className="ml-1 text-xs text-slate-400">(candidatura automática ainda não disponível nesta plataforma)</span>}
                 {q.note && <span className="block text-xs text-slate-500">{q.note}</span>}
-                {q.questions?.length > 0 && <span className="block text-xs text-amber-700">Perguntas: {q.questions.join(' · ')}</span>}
+                {q.questions?.length > 0 && q.status === 'voce' && <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => (typeof x === 'string' ? x : x.label)).join(' · ')}</span>}
               </span>
               <span className="flex items-center gap-2">
                 <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${TONE[q.status]}`}>{LABEL[q.status]}</span>
+                {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button onClick={() => setAnswering(q)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Responder</button>}
                 {q.status !== 'fila' && q.status !== 'enviada' && q.status !== 'ja' && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
                 <button onClick={() => setQueue((x) => x.filter((y) => y.id !== q.id))} className="text-xs text-slate-400 hover:text-red-600">Tirar</button>
               </span>
@@ -111,6 +114,14 @@ export default function ApplyQueue({ ext, prefs, apps, setApps, resume }) {
         </ul>
       )}
 
+      {answering && (
+        <AnswerPanel item={answering} prefs={prefs} setPrefs={setPrefs} resume={resume} onClose={() => setAnswering(null)}
+          onSend={(answers) => {
+            const it = { ...answering, answers, status: 'fila', note: 'Respostas prontas: enviando…' }
+            setQueue((x) => x.map((y) => (y.id === it.id ? it : y))); setAnswering(null)
+            start([it])
+          }} />
+      )}
       {confirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">

@@ -256,11 +256,11 @@ async function applyJobs(items) {
           const [{ result: head } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => `${document.querySelector('h1')?.innerText || ''}\n${(document.querySelector('main') || document.body).innerText.slice(0, 5000)}` }).catch(() => [{}])
           const ex2 = head ? await excludedCompany(head.split('\n').slice(0, 12).join(' ')) : ''
           if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
-          else r = await sendToTab(tab.id, { type: 'cathoapply:run' }, 8)
+          else r = await sendToTab(tab.id, { type: 'cathoapply:run', answers: { byId: it.answers || {}, bank: profile?.answerBank || {} } }, 8)
         } finally { try { await chrome.tabs.remove(tab.id) } catch { /* */ } }
       }
       job.done += 1
-      job.results.push({ id: it.id, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
+      job.results.push({ id: it.id, url: it.url, title: it.title, company: it.company, ok: !!r?.ok, already: !!r?.already, skipped: !!r?.skipped, needs: r?.needs || '', questions: r?.questions || [], missing: r?.missing || [], unknownFormat: !!r?.unknownFormat, answered: !!r?.answered, error: r?.error || '', evidence: r?.evidence || '', at: new Date().toISOString() })
       await set({ applyJob: { ...job } })
       if (r?.ok) {
         const jobs = await get('jobs', [])

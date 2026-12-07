@@ -48,7 +48,7 @@ export default function App({ user, onSignOut }) {
         }
       }
     }
-    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs) })
+    ext.pushProfile({ platforms, resumeFile, prefs, skills: skills.confirmed, excluded: exclusionList(prefs, resume).all, workModes: acceptedModes(prefs), answerBank: prefs.answerBank || {} })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ext.installed, gen, prefs, skills.confirmed, resume])
 
@@ -114,7 +114,7 @@ export default function App({ user, onSignOut }) {
         {tab === 'Plano por plataforma' && <Plan checks={checks} setChecks={setChecks} progress={progress} />}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
-        {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} apps={apps} setApps={setApps} resume={resume} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
+        {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
         {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}
       </main>
     </div>
@@ -486,6 +486,16 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills }) 
             <span><span className="font-medium text-slate-700">Não me candidatar a empresas onde já trabalhei</span>
               <span className="block text-xs text-slate-500">{exclusionList({ skipPastEmployers: true }, resume).past.join(', ') || 'Nenhuma empresa encontrada na experiência do currículo base.'}</span></span>
           </label>
+        </div>
+        <div className="text-sm md:col-span-2">
+          <span className="mb-1 block font-medium text-slate-600">Banco de respostas de questionários</span>
+          {Object.keys(prefs.answerBank || {}).length === 0
+            ? <span className="text-xs text-slate-400">Vazio. Quando você responder um questionário de vaga, pode guardar as respostas para perguntas iguais.</span>
+            : <ul className="space-y-1">{Object.entries(prefs.answerBank).map(([k, v]) => (
+              <li key={k} className="flex items-start justify-between gap-2 rounded border border-slate-200 p-2 text-xs">
+                <span><span className="block text-slate-500">{k}</span><span className="text-slate-800">{v}</span></span>
+                <button type="button" onClick={() => setPrefs((p) => { const b = { ...(p.answerBank || {}) }; delete b[k]; return { ...p, answerBank: b } })} className="text-slate-400 hover:text-red-600">Apagar</button>
+              </li>))}</ul>}
         </div>
       </div>
       <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
