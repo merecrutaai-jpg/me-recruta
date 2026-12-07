@@ -11,6 +11,11 @@ import { normalizeUrl, dedupeKey, detectPlatform, extractJobMeta, parseRawJobTex
 
 const FETCH_MS = 8000
 
+// Plataformas que o cliente pode declarar ao colar o texto da vaga
+// (a UI oferece um <select>; o texto colado não tem URL para detectar).
+// Qualquer outro valor vira 'outra' — nunca confia em string livre.
+const PLATFORM_ALLOWLIST = ['linkedin', 'catho', 'gupy', 'indeed', 'solides', 'glassdoor', 'outra']
+
 async function fetchPublic(url) {
   const ctrl = new AbortController()
   const t = setTimeout(() => ctrl.abort(), FETCH_MS)
@@ -35,7 +40,8 @@ export async function onRequestPost({ request }) {
   let job
   if (body.raw_text?.trim()) {
     const parsed = await parseRawJobText(body.raw_text)
-    job = { ...parsed, title: clip(body.title || parsed.title, 300), company: clip(body.company || parsed.company, 200), url: null, raw_text: true }
+    const platform = PLATFORM_ALLOWLIST.includes(body.platform) ? body.platform : 'outra'
+    job = { ...parsed, title: clip(body.title || parsed.title, 300), company: clip(body.company || parsed.company, 200), url: null, raw_text: true, platform }
   } else if (body.url?.trim()) {
     const url = String(body.url).trim()
     if (!/^https?:\/\//i.test(url)) return json({ error: 'url_invalida' }, 400)

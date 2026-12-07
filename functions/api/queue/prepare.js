@@ -10,7 +10,7 @@ import { json, authUser, sbRest, tableMissing } from '../../../lib/ai.js'
 import { generateKit } from '../../../lib/generate-kit.js'
 
 const MAX_ATTEMPTS = 3
-export const DEFAULT_LIMITS = { catho: 20, linkedin: 5, indeed: 5, gupy: 5, solides: 5 }
+export const DEFAULT_LIMITS = { catho: 20, linkedin: 5, indeed: 5, gupy: 5, solides: 5, glassdoor: 5 }
 // Limite diário padrão para plataforma sem limite configurado (ex.: 'outra',
 // a plataforma de toda vaga de texto colado e de link de site desconhecido).
 export const DEFAULT_PLATFORM_LIMIT = 5

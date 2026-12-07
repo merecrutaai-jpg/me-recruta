@@ -6,6 +6,11 @@ export const AUTO_PLATFORMS = [
   { id: 'indeed', name: 'Indeed', ready: true, limit: 5, note: 'Candidatura simplificada do Indeed' },
   { id: 'gupy', name: 'Gupy', ready: false, limit: 5 },
   { id: 'solides', name: 'Sólides', ready: false, limit: 5 },
+  // Glassdoor: só envio manual (kit + abrir a vaga). Sem automação da
+  // extensão e sem busca de mercado/salários no servidor: o probe de
+  // 07/12/2026 (PR #17) provou que o Glassdoor bloqueia o servidor
+  // (HTTP 403 + página de segurança anti-bot).
+  { id: 'glassdoor', name: 'Glassdoor', ready: false, limit: 5 },
 ]
 export const DEFAULT_AUTO = { enabled: true, hour: 9, platforms: Object.fromEntries(AUTO_PLATFORMS.map((p) => [p.id, { on: p.ready, limit: p.limit }])) }
 
