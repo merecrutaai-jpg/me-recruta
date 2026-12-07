@@ -17,7 +17,26 @@
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v)
     el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new Event('blur', { bubbles: true }))
   }
-  const labelOf = (el) => (el.labels?.[0]?.innerText || el.getAttribute('aria-label') || el.closest('fieldset')?.querySelector('legend')?.innerText || '').replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').trim()
+  const tidy = (t) => String(t || '').replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').trim()
+  const byIds = (ids) => String(ids || '').split(/\s+/).map((id) => document.getElementById(id)?.innerText || '').join(' ')
+  // Enunciado: <label>, aria-label/labelledby, legend; senão a 1ª linha de texto do bloco ao redor
+  // (o LinkedIn às vezes não associa o rótulo ao campo).
+  function contextLabel(el, groupNodes) {
+    let n = el
+    for (let i = 0; i < 7 && n; i++) {
+      n = n.parentElement
+      if (!n) break
+      const lines = n.innerText.split('\n').map((l) => l.trim()).filter((l) => l && !/^\d+\s*\/\s*\d+$|caracteres|characters/i.test(l))
+      const opts = new Set((groupNodes || []).map((g) => optionText(g)))
+      const q = lines.find((l) => !opts.has(l) && (l.length > 3))
+      if (q && lines.length >= 1 + (groupNodes ? groupNodes.length : 0)) return tidy(q)
+    }
+    return ''
+  }
+  function optionText(r) {
+    return tidy(r.labels?.[0]?.innerText || byIds(r.getAttribute('aria-labelledby')) || r.getAttribute('aria-label') || (r.nextElementSibling?.innerText) || r.parentElement?.innerText || r.value)
+  }
+  const labelOf = (el) => tidy(el.labels?.[0]?.innerText || el.getAttribute('aria-label') || byIds(el.getAttribute('aria-labelledby')) || el.closest('fieldset')?.querySelector('legend')?.innerText) || contextLabel(el)
 
   // Campos obrigatórios ainda vazios desta página.
   function emptyFields(root) {
@@ -27,15 +46,17 @@
       if (!visible(el) && el.type !== 'radio') continue
       const required = el.required || el.getAttribute('aria-required') === 'true' || /\*/.test(el.labels?.[0]?.innerText || '') || /\*/.test(el.closest('fieldset')?.querySelector('legend')?.innerText || '')
       if (el.type === 'radio') {
-        const fs = el.closest('fieldset'); const name = el.name || fs?.id
-        if (!fs || seenGroups.has(name)) continue
+        const fs = el.closest('fieldset')
+        const name = el.name || fs?.id || el.id
+        if (seenGroups.has(name)) continue
         seenGroups.add(name)
+        const radios = el.name ? [...root.querySelectorAll(`input[type=radio][name="${CSS.escape(el.name)}"]`)] : [...(fs || el.parentElement).querySelectorAll('input[type=radio]')]
+        const box = fs || radios.reduce((a, r) => { let x = a; while (x && !x.contains(r)) x = x.parentElement; return x }, radios[0]?.parentElement) || el.parentElement
         // Lista de currículos do LinkedIn também é radio: não é pergunta.
-        if (/\.(pdf|docx?)\b/i.test(fs.innerText) || fs.querySelector('[data-test-document], [class*="document"]')) continue
-        const radios = [...fs.querySelectorAll('input[type=radio]')]
+        if (/\.(pdf|docx?)\b/i.test(box.innerText) || box.querySelector('[data-test-document], [class*="document"]')) continue
         if (radios.some((r) => r.checked)) continue
-        const label = (fs.querySelector('legend')?.innerText || '').replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').trim()
-        out.push({ el: fs, label, kind: 'escolha', options: radios.map((r) => (r.labels?.[0]?.innerText || r.value).trim()), required: true })
+        const label = tidy(fs?.querySelector('legend')?.innerText) || contextLabel(box, radios)
+        out.push({ el: box, label, kind: 'escolha', options: radios.map(optionText), required: true })
         continue
       }
       if (el.type === 'checkbox') continue
@@ -62,7 +83,7 @@
       setVal(q.el, o.value); return true
     }
     if (q.kind === 'escolha') {
-      const r = [...q.el.querySelectorAll('input[type=radio]')].find((x) => norm(x.labels?.[0]?.innerText || x.value) === norm(a)); if (!r) return false
+      const r = [...q.el.querySelectorAll('input[type=radio]')].find((x) => norm(optionText(x)) === norm(a)); if (!r) return false
       r.click(); return true
     }
     setVal(q.el, a); return true
@@ -92,7 +113,7 @@
     }
   }
 
-  async function apply({ answers, cv } = {}) {
+  async function apply({ answers, cv, dryRun } = {}) {
     const page = () => (document.querySelector('main') || document.body).innerText
     if (SENT.test(page().slice(0, 4000))) return { ok: true, already: true, evidence: (page().match(SENT) || [])[0] }
     let start = null
@@ -122,6 +143,7 @@
         return { ok: false, needs: 'questionario', questions, missing: missing.map((q) => q.id) }
       }
       const submit = btn(root, /enviar candidatura|submit application/i)
+      if (submit && dryRun) { await discard(); return { ok: false, dry: true, wouldSubmit: true, pages: step + 1 } }
       if (submit) {
         submit.click()
         for (let i = 0; i < 40; i++) {
@@ -148,7 +170,7 @@
   window.erLinkedinApply = apply
   chrome.runtime?.onMessage?.addListener((msg, _s, reply) => {
     if (msg?.type !== 'liapply:run') return
-    apply({ answers: msg.answers, cv: msg.cv }).then(reply, (e) => reply({ ok: false, error: String(e) }))
+    apply({ answers: msg.answers, cv: msg.cv, dryRun: !!msg.dryRun }).then(reply, (e) => reply({ ok: false, error: String(e) }))
     return true
   })
 })()

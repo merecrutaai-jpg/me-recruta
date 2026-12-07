@@ -18,20 +18,32 @@
     el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new Event('blur', { bubbles: true }))
   }
 
+  const byIds = (ids) => String(ids || '').split(/\s+/).map((id) => document.getElementById(id)?.innerText || '').join(' ')
+  const optText = (r) => clean(r.labels?.[0]?.innerText || byIds(r.getAttribute('aria-labelledby')) || r.getAttribute('aria-label') || r.value)
+  // Sem <label>: usa a 1ª linha de texto do bloco ao redor do campo.
+  function ctxLabel(el) {
+    let n = el
+    for (let i = 0; i < 5 && (n = n.parentElement); i++) {
+      const l = n.innerText.split('\n').map((x) => x.trim()).find((x) => x.length > 3 && !/caracteres|characters|^\d+\s*\/\s*\d+$/i.test(x) && x !== String(el.value || '').trim())
+      if (l) return clean(l)
+    }
+    return ''
+  }
+
   function emptyFields() {
     const out = []
     const root = main()
     for (const fs of root.querySelectorAll('fieldset')) {
       if (!visible(fs)) continue
-      const legend = clean(fs.querySelector('legend')?.innerText)
+      const legend = clean(fs.querySelector('legend')?.innerText || byIds(fs.getAttribute('aria-labelledby'))) || ctxLabel(fs)
       const req = /\*|obrigat/i.test(fs.querySelector('legend')?.innerText || '') || fs.getAttribute('aria-required') === 'true' || !!fs.querySelector('[aria-required=true]')
       const radios = [...fs.querySelectorAll('input[type=radio]')], checks = [...fs.querySelectorAll('input[type=checkbox]')]
-      if (radios.length && req && !radios.some((r) => r.checked)) out.push({ el: fs, label: legend, kind: 'escolha', options: radios.map((r) => (r.labels?.[0]?.innerText || r.value).trim()) })
-      if (checks.length && req && !checks.some((r) => r.checked)) out.push({ el: fs, label: legend, kind: 'multipla', options: checks.map((r) => (r.labels?.[0]?.innerText || r.value).trim()) })
+      if (radios.length && req && !radios.some((r) => r.checked)) out.push({ el: fs, label: legend, kind: 'escolha', options: radios.map(optText) })
+      if (checks.length && req && !checks.some((r) => r.checked)) out.push({ el: fs, label: legend, kind: 'multipla', options: checks.map(optText) })
     }
     for (const el of root.querySelectorAll('input[type=text], input[type=number], input[type=tel], input[type=email], input:not([type]), textarea, select')) {
       if (!visible(el) || el.closest('fieldset')?.querySelector('input[type=radio], input[type=checkbox]')) continue
-      const label = clean(el.labels?.[0]?.innerText || el.getAttribute('aria-label'))
+      const label = clean(el.labels?.[0]?.innerText || el.getAttribute('aria-label') || byIds(el.getAttribute('aria-labelledby'))) || ctxLabel(el)
       const req = el.required || el.getAttribute('aria-required') === 'true' || /\*/.test(el.labels?.[0]?.innerText || '')
       const empty = el.tagName === 'SELECT' ? !el.value : !String(el.value || '').trim()
       if (!label || !req || !empty) continue
@@ -53,7 +65,7 @@
     if (q.kind === 'escolha' || q.kind === 'multipla') {
       const wanted = q.kind === 'multipla' ? a.split(/\s*;\s*/).map(norm) : [norm(a)]
       let hit = 0
-      for (const r of q.el.querySelectorAll('input[type=radio], input[type=checkbox]')) if (wanted.includes(norm(r.labels?.[0]?.innerText || r.value))) { if (!r.checked) r.click(); hit++ }
+      for (const r of q.el.querySelectorAll('input[type=radio], input[type=checkbox]')) if (wanted.includes(norm(optText(r)))) { if (!r.checked) r.click(); hit++ }
       return hit > 0
     }
     setVal(q.el, a); return true
@@ -69,7 +81,7 @@
     return false
   }
 
-  async function apply({ answers, cv } = {}) {
+  async function apply({ answers, cv, dryRun } = {}) {
     let uploaded = false
     const asked = []
     for (let step = 0; step < 15; step++) {
@@ -82,6 +94,7 @@
       for (const q of qs) { const a = answerFor(q, answers); if (a == null || !fill(q, a)) missing.push(q); else asked.push(q.id) }
       if (missing.length) return { ok: false, needs: 'questionario', questions: qs.map(({ el, ...q }) => q), missing: missing.map((q) => q.id) }
       const submit = btn(/^(enviar sua candidatura|enviar candidatura|submit your application|submit application)$/i)
+      if (submit && dryRun) return { ok: false, dry: true, wouldSubmit: true }
       if (submit) {
         submit.click()
         for (let i = 0; i < 40; i++) { await sleep(400); const t = main().innerText; if (SENT.test(t)) return { ok: true, evidence: (t.match(SENT) || [])[0], answered: asked.length > 0, uploaded } }
@@ -103,7 +116,7 @@
   window.erIndeedApply = apply
   chrome.runtime?.onMessage?.addListener((msg, _s, reply) => {
     if (msg?.type !== 'indeedapply:run') return
-    apply({ answers: msg.answers, cv: msg.cv }).then(reply, (e) => reply({ ok: false, error: String(e) }))
+    apply({ answers: msg.answers, cv: msg.cv, dryRun: !!msg.dryRun }).then(reply, (e) => reply({ ok: false, error: String(e) }))
     return true
   })
 })()

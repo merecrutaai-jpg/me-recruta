@@ -257,7 +257,9 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
           // Confere a empresa/modalidade pelo texto da página antes de clicar.
           const [{ result: head } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => `${document.querySelector('h1')?.innerText || ''}\n${(document.querySelector('main') || document.body).innerText.slice(0, 5000)}` }).catch(() => [{}])
           const ex2 = head ? await excludedCompany(head.split('\n').slice(0, 12).join(' ')) : ''
+          const pageModes = head ? pageWorkModes(head.slice(0, 900)) : []
           if (ex2) r = { ok: false, skipped: true, error: `não candidatar: ${ex2}` }
+          else if (accepted.length && accepted.length < 3 && pageModes.length && !pageModes.some((m) => accepted.includes(m))) r = { ok: false, skipped: true, error: `modalidade não aceita (${pageModes.join('/')} na página da vaga)` }
           else if (it.platform === 'indeed') {
             // Indeed: o formulário fica em smartapply.indeed.com; vaga sem esse botão = candidatura no site da empresa.
             const [{ result: href } = {}] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.querySelector('[data-testid=viewjob-indeed-apply]')?.href || '' }).catch(() => [{}])
@@ -292,6 +294,16 @@ async function applyJobs(items, { maxOk = Infinity, source = 'manual' } = {}) {
     await set({ applyJob: { ...job } })
   }
   return job
+}
+
+// Modalidade declarada no topo da página da vaga (o filtro de busca dos sites nem sempre acerta).
+function pageWorkModes(text) {
+  const t = String(text || '')
+  const out = []
+  if (/\b(remoto|remote|home ?office|trabalho remoto)\b/i.test(t)) out.push('remoto')
+  if (/\b(h[íi]brido|hybrid)\b/i.test(t)) out.push('hibrido')
+  if (/\b(presencial|on-?site|no local)\b/i.test(t)) out.push('presencial')
+  return out
 }
 
 // ---- Currículo por vaga: o app gera o PDF e a extensão guarda para anexar na página daquela vaga ----
