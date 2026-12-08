@@ -167,6 +167,9 @@ export function migrateQueue(list) {
       questions: winner.questions?.length ? winner.questions : loser.questions || [],
       answers: { ...(loser.answers || {}), ...(winner.answers || {}) },
       addedAt: [winner.addedAt, loser.addedAt].filter(Boolean).sort()[0] || winner.addedAt,
+      // Currículo enviado anexado (12/2026): a mescla não pode perder o
+      // anexo — o perdedor pode ser o item enviado (rank 6) com sentKit.
+      ...(winner.sentKit || loser.sentKit ? { sentKit: winner.sentKit || loser.sentKit } : {}),
     })
   }
   return { items: [...seen.values()], removed, changed }
@@ -250,7 +253,9 @@ export function confirmOutcome(item, outcome, note = '') {
 }
 
 // Registro em Candidaturas (er.apps) gerado pela confirmação manual — é o que
-// alimenta o contador do Painel e o relatório copiável.
+// alimenta o contador do Painel e o relatório copiável. Currículo enviado
+// anexado (12/2026): o registro carrega a referência do kit enviado
+// (item.sentKit), para "Ver o currículo enviado" abrir o PDF exato.
 export function appRecord(item) {
   return {
     id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now() + Math.random()),
@@ -262,6 +267,7 @@ export function appRecord(item) {
     status: 'Enviada',
     date: new Date().toLocaleDateString('pt-BR'),
     manual: true,
+    ...(item.sentKit ? { sentKit: item.sentKit } : {}),
   }
 }
 
