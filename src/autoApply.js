@@ -12,6 +12,16 @@ export const AUTO_PLATFORMS = [
   // (HTTP 403 + página de segurança anti-bot).
   { id: 'glassdoor', name: 'Glassdoor', ready: false, limit: 5 },
 ]
+// Limites do dia para "Preparar fila": os configurados em Configurações
+// (auto.platforms), não os padrões de AUTO_PLATFORMS — a tela mostra os
+// configurados e o servidor precisa receber os mesmos, senão a fila prepara
+// menos do que a pessoa configurou (ex.: Catho 35/dia virava 10) e um limite
+// zerado para pausar a plataforma não chegava ao servidor. Só o número vai
+// (não o "ligado/pausado"): o kit prepara também nas plataformas manuais
+// (Sólides/Glassdoor), que têm limite padrão 5.
+export function prepareLimits(auto) {
+  return Object.fromEntries(AUTO_PLATFORMS.map((p) => [p.id, auto?.platforms?.[p.id]?.limit ?? p.limit]))
+}
 export const DEFAULT_AUTO = { enabled: true, hour: 9, platforms: Object.fromEntries(AUTO_PLATFORMS.map((p) => [p.id, { on: p.ready, limit: p.limit }])) }
 
 // Aceita o formato antigo ({ enabled, catho: 10, hour }).

@@ -5,7 +5,7 @@ import { cleanText } from './text'
 import { exclusionList, excludedBy } from './exclusions'
 import { acceptedModes, allModes, modeLabel } from './workModes'
 import AnswerPanel from './AnswerPanel'
-import { AUTO_PLATFORMS, autoCfg } from './autoApply'
+import { AUTO_PLATFORMS, autoCfg, prepareLimits } from './autoApply'
 import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
 import JobKit from './JobKit'
@@ -276,7 +276,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const prepareFila = async () => {
     setPrepareBusy(true); setPrepareMsg(''); setErr('')
     const prefsForKit = { salaryText: prefs.salaryText, salMin: prefs.salMin, salMax: prefs.salMax }
-    const limits = Object.fromEntries(AUTO_PLATFORMS.map((p) => [p.id, p.limit]))
+    const limits = prepareLimits(auto)
     const r = await prepareQueue({ limit: 5, resume, prefs: prefsForKit, answerBank: prefs.answerBank || {}, limits })
     setPrepareBusy(false)
     if (!r.ok) {

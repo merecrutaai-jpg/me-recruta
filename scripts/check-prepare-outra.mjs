@@ -10,7 +10,7 @@
 // desconhecido (detectPlatform devolve 'outra').
 import { readFileSync } from 'node:fs'
 import { parseRawJobText, matchScore } from '../lib/kit.js'
-import { AUTO_PLATFORMS } from '../src/autoApply.js'
+import { AUTO_PLATFORMS, autoCfg, prepareLimits } from '../src/autoApply.js'
 import { DEFAULT_LIMITS, resolvePlatformLimit } from '../functions/api/queue/prepare.js'
 
 let failures = 0
@@ -60,7 +60,20 @@ const m = matchScore(parsed.description || PASTED, RESUME)
 check('aderência da vaga de teste é um número', typeof m.score === 'number' && m.score > 0, JSON.stringify(m))
 check('mensagem de importação sem % solto', !applyQueue.includes("não calculada'}%") && applyQueue.includes("não calculada' : `${score}%`"))
 
-// 5. O diálogo do kit oferece o PDF local também sem kit pronto, e
+// 5. Limites do dia: o front manda os configurados em Configurações, não
+// os padrões de AUTO_PLATFORMS (bug de 07/12/2026: a tela mostrava Catho
+// 35/dia, mas o prepare recebia 10 — e um limite zerado para pausar a
+// plataforma não chegava ao servidor).
+const configured = autoCfg({ autoApply: { enabled: true, hour: 9, platforms: { catho: { on: true, limit: 35 }, linkedin: { on: true, limit: 30 }, indeed: { on: true, limit: 30 } } } })
+const cfgLimits = prepareLimits(configured)
+check('limites configurados vão para o prepare (Catho 35, LinkedIn 30, Indeed 30)', cfgLimits.catho === 35 && cfgLimits.linkedin === 30 && cfgLimits.indeed === 30, JSON.stringify(cfgLimits))
+check('plataformas sem limite configurado usam o padrão (Gupy/Sólides/Glassdoor 5)', cfgLimits.gupy === 5 && cfgLimits.solides === 5 && cfgLimits.glassdoor === 5, JSON.stringify(cfgLimits))
+check('limite zerado para pausar chega ao servidor (Catho 0 pula)', prepareLimits(autoCfg({ autoApply: { platforms: { catho: { on: false, limit: 0 } } } })).catho === 0 && resolvePlatformLimit({ ...DEFAULT_LIMITS, ...prepareLimits(autoCfg({ autoApply: { platforms: { catho: { on: false, limit: 0 } } } })) }, 'catho') === 0)
+check('sem configuração, valem os padrões de AUTO_PLATFORMS', prepareLimits(autoCfg({})).catho === 10 && prepareLimits(autoCfg(null)).linkedin === 5, JSON.stringify(prepareLimits(autoCfg({}))))
+check('entrada parcial sem limite usa o padrão da plataforma', prepareLimits(autoCfg({ autoApply: { platforms: { gupy: { on: false } } } })).gupy === 5)
+check('prepareFila usa prepareLimits(auto), não os padrões', /const limits = prepareLimits\(auto\)/.test(applyQueue) && !/Object\.fromEntries\(AUTO_PLATFORMS\.map\(\(p\) => \[p\.id, p\.limit\]\)\)/.test(applyQueue))
+
+// 6. O diálogo do kit oferece o PDF local também sem kit pronto, e
 // "Abrir vaga" só aparece quando há URL (texto colado tem url null).
 const jobKit = file('src/JobKit.jsx')
 check('botão de PDF local também no estado sem kit', /\{!loading && !kit && \(/.test(jobKit) && (jobKit.match(/onClick=\{onDownloadLocal\}/g) || []).length >= 2)
