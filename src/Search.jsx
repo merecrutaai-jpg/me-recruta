@@ -5,6 +5,7 @@ const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().rep
 
 // Links de busca por plataforma (formatos conferidos no navegador em 01/12/2026).
 // Localidade/modalidade só são aplicadas onde o site aceita pela URL; nos demais, filtre na própria página.
+// Glassdoor: /Job/<cargo-slug>-jobs-SRCH_KO0,<tamanho-do-slug>.htm (formato público do site).
 export function searchLinks(term, f) {
   const loc = f.city || ''
   const li = new URLSearchParams({ keywords: term })
@@ -13,12 +14,14 @@ export function searchLinks(term, f) {
   if (f.mode === 'hibrido') li.set('f_WT', '3')
   if (f.mode === 'presencial') li.set('f_WT', '1')
   if (f.easyApply) li.set('f_AL', 'true')
+  const gd = slug(term)
   return [
     { id: 'linkedin', name: 'LinkedIn', url: `https://www.linkedin.com/jobs/search/?${li}` },
     { id: 'catho', name: 'Catho', url: `https://www.catho.com.br/vagas/?q=${enc(term)}` },
     { id: 'gupy', name: 'Gupy', url: `https://portal.gupy.io/job-search/term=${enc(term)}` },
     { id: 'indeed', name: 'Indeed', url: `https://br.indeed.com/jobs?q=${enc(term)}&l=${enc(f.mode === 'remoto' ? 'Remoto' : loc)}` },
     { id: 'solides', name: 'Sólides', url: `https://vagas.solides.com.br/vagas/todos/${slug(term)}` },
+    { id: 'glassdoor', name: 'Glassdoor', url: `https://www.glassdoor.com.br/Job/${gd}-jobs-SRCH_KO0,${gd.length}.htm` },
   ]
 }
 

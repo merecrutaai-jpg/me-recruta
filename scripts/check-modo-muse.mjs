@@ -19,7 +19,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import {
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound,
   museRoundProgress, nextMuseItem, advanceMuseRound, stopMuseRound, museStopItem,
-  MUSE_SEARCH_KEY, museSearchTerms, confirmMuseSent, confirmOutcome,
+  MUSE_SEARCH_KEY, MUSE_SEARCH_PLATFORMS, museSearchTerms, confirmMuseSent, confirmOutcome,
 } from '../src/queue.js'
 import { AUTO_PLATFORMS } from '../src/autoApply.js'
 
@@ -121,7 +121,7 @@ check('funcional: parada por pergunta sem resposta marca o item voce', itemSemRe
 check('funcional: motivo desconhecido não toca no item (negativo)', museStopItem({ id: 'a', status: 'fila' }, 'nada')?.status === 'fila' && museStopItem(null, 'login') === null)
 check('funcional: parar rodada nula devolve null', stopMuseRound(null, 'login') === null && advanceMuseRound(null, q) === null)
 
-// 10. Busca de novas vagas no modo (só Gupy, sem extensão, sob demanda).
+// 10. Busca de novas vagas no modo (Gupy via servidor; demais pelo navegador, sob demanda).
 check('busca: museSearchTerms devolve os cargos de foco, sem repetir', JSON.stringify(museSearchTerms({ roles: 'Engenheira de Software, Arquiteto de Soluções, Engenheira de Software' })) === JSON.stringify(['Engenheira de Software', 'Arquiteto de Soluções']), JSON.stringify(museSearchTerms({ roles: 'Engenheira de Software, Arquiteto de Soluções' })))
 check('busca: sem cargo de foco não há busca (negativo)', museSearchTerms({}).length === 0 && museSearchTerms({ roles: '' }).length === 0 && museSearchTerms({ roles: '  ,  ' }).length === 0)
 check('busca: mais de 12 cargos vira 12', museSearchTerms({ roles: Array.from({ length: 15 }, (_, i) => `Cargo ${i + 1}`).join(',') }).length === 12)
@@ -134,7 +134,7 @@ check('busca: busca usa os termos do museSearchTerms', /const terms = museSearch
 check('busca: fetchGupyResults usa POST /api/market com mode gupy', /export async function fetchGupyResults\(terms, modes\)/.test(marketJs) && /fetch\('\/api\/market', \{/.test(marketJs) && /method: 'POST'/.test(marketJs) && /mode: 'gupy'/.test(marketJs))
 check('busca: fetchGupyResults mapeia sem_termos e login_necessario', /sem_termos: 'Nenhum cargo com termo de busca válido para consultar a Gupy\.'/.test(marketJs) && /login_necessario: 'Sua sessão expirou\. Saia e entre de novo\.'/.test(marketJs))
 check('busca: collectMuseJobs junta os recent de summarize, sem repetir URL, cap 24', /export function collectMuseJobs\(results, modes\)/.test(marketJs) && /summarize\(raw, raw\.term, modes\)/.test(marketJs) && /seen\.has\(j\.url\)/.test(marketJs) && /slice\(0, 24\)/.test(marketJs))
-check('busca: fontes consultadas — Gupy via servidor, Catho não consultada', /Fontes consultadas: Gupy \(via servidor\) · Catho não consultada/.test(aq))
+check('busca: linha "Como a busca é feita" — Gupy via servidor, demais pelo navegador', /Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides e Glassdoor pelo navegador/.test(aq))
 check('busca: linha de progresso Busca → fila → kit → envio', /Busca → fila → kit → envio:/.test(aq) && /enviáveis com o Muse/.test(aq))
 check('busca: adicionar usa queueItem + dedupeKey (como o Mercado)', /const addMuseJob[\s\S]*?queueItem\(\{ \.\.\.j, title: j\.name/.test(aq) && /dedupeKey\(x\) === dedupeKey\(it\)/.test(aq))
 check('busca: lista com "Adicionar à fila" e "na fila"', /Adicionar à fila<\/button>/.test(aq) && /na fila<\/span>/.test(aq))
@@ -156,6 +156,25 @@ check('confirmação Muse: manual continua com origem manual', confirmOutcome({ 
 check('confirmação Muse: botão do painel usa confirmMuse, lista usa confirmManual', /onClick=\{\(\) => confirmMuse\(museCurrent\)\}/.test(aq) && /onClick=\{\(\) => confirmManual\(q, 'enviada'\)\}/.test(aq))
 check('confirmação Muse: renderização distingue muse', /q\.confirmedMode === 'muse' \? ' \(com a ajuda do Muse\)'/.test(aq))
 check('confirmação Muse: item em fila sem confirmação não vira enviada (negativo)', q.find((x) => x.id === 'a').status === 'fila')
+
+// 13. Busca nas 6 plataformas no modo (Gupy via servidor; demais pelo navegador).
+const searchJs = file('src/Search.jsx')
+check('busca 6: MUSE_SEARCH_PLATFORMS tem as 6, só Gupy via servidor', MUSE_SEARCH_PLATFORMS.map((p) => p.id).join(',') === 'gupy,catho,linkedin,indeed,solides,glassdoor' && MUSE_SEARCH_PLATFORMS.filter((p) => p.via === 'servidor').map((p) => p.id).join(',') === 'gupy' && MUSE_SEARCH_PLATFORMS.filter((p) => p.via === 'navegador').length === 5, JSON.stringify(MUSE_SEARCH_PLATFORMS))
+check('busca 6: searchLinks inclui Glassdoor com formato SRCH_KO0', /id: 'glassdoor', name: 'Glassdoor', url: `https:\/\/www\.glassdoor\.com\.br\/Job\/\$\{gd\}-jobs-SRCH_KO0,\$\{gd\.length\}\.htm`/.test(searchJs))
+check('busca 6: seção lista as 6 plataformas com o modo de busca', /MUSE_SEARCH_PLATFORMS\.map\(\(p\) => \{/.test(aq) && /p\.via === 'servidor' \? 'via servidor' : 'pelo navegador — precisa do login'/.test(aq))
+check('busca 6: "Abrir busca" chama openMuseSearch por plataforma', /onClick=\{\(\) => openMuseSearch\(p\.id\)\}/.test(aq) && /Abrir busca\s*<\/button>/.test(aq))
+check('busca 6: openMuseSearch usa o cargo principal e os construtores existentes', /const link = searchLinks\(terms\[0\], \{ city: prefs\.city \|\| '', mode: prefs\.remote === 'sim' \? 'remoto' : 'qualquer', easyApply: false \}\)\.find\(\(l\) => l\.id === platformId\)/.test(aq) && /window\.open\(link\.url, '_blank', 'noopener,noreferrer'\)/.test(aq))
+check('busca 6: sem cargo de foco não há busca pelo navegador (negativo)', /const openMuseSearch = \(platformId\) => \{[\s\S]*?if \(!terms\.length\) \{ setMuseSearchErr\('Nenhum cargo de foco em Configurações para buscar vagas\.'\)/.test(aq))
+check('busca 6: busca pelo navegador registra o status por plataforma', /\[platformId\]: \{ searchedAt: now, found: null \}/.test(aq) && /platforms: \{ \.\.\.\(s\?\.platforms \|\| \{\}\)/.test(aq))
+check('busca 6: busca da Gupy registra encontradas por plataforma', /gupy: \{ searchedAt: now, found: jobs\.length \}/.test(aq))
+check('busca 6: estado antigo sem platforms continua válido (negativo)', /\(museSearch\?\.platforms \|\| \{\}\)/.test(aq))
+check('busca 6: rótulo "via servidor" só sai do via da plataforma (negativo)', /p\.via === 'servidor' \? 'via servidor' : 'pelo navegador — precisa do login'/.test(aq) && MUSE_SEARCH_PLATFORMS.filter((p) => p.via === 'servidor').length === 1)
+check('busca 6: vaga de qualquer plataforma na fila/kit é enviável no modo', museSendable([
+  { id: 'x', platform: 'glassdoor', status: 'fila' },
+  { id: 'y', platform: 'linkedin', status: 'kit' },
+  { id: 'z', platform: 'solides', status: 'fila' },
+]).map((x) => x.id).join(',') === 'x,y,z')
+check('busca 6: seção mostra enviáveis com o Muse por plataforma', /enviável\{inQueue !== 1 \? 'eis' : ''\} com o Muse/.test(aq))
 
 check('arquivo do check existe', existsSync(new URL('../scripts/check-modo-muse.mjs', import.meta.url)))
 
