@@ -11,6 +11,7 @@ import UsagePanel from './Usage'
 import JobKit from './JobKit'
 import { importJob, prepareQueue, getKit } from './kitApi'
 import { fetchGupyResults, collectMuseJobs } from './market'
+import { searchLinks } from './Search'
 import { matchScore } from '../lib/kit.js'
 import { PIPO } from './mascote'
 import {
@@ -20,7 +21,7 @@ import {
   applyPrepareResults, SENDING_NOTE, isStuckSending, recoverStuckSending, missingBatchResults,
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound, museRoundProgress,
   advanceMuseRound, stopMuseRound, museStopItem,
-  MUSE_SEARCH_KEY, museSearchTerms, confirmMuseSent,
+  MUSE_SEARCH_KEY, MUSE_SEARCH_PLATFORMS, museSearchTerms, confirmMuseSent,
 } from './queue'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
@@ -412,10 +413,26 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const modes = acceptedModes(prefs)
       const results = await fetchGupyResults(terms, modes)
       const jobs = collectMuseJobs(results, modes)
-      setMuseSearch({ jobs, at: new Date().toISOString(), terms })
+      const now = new Date().toISOString()
+      setMuseSearch((s) => ({ jobs, at: now, terms, platforms: { ...(s?.platforms || {}), gupy: { searchedAt: now, found: jobs.length } } }))
       if (!jobs.length) setMuseSearchErr('Nenhuma vaga nova da Gupy para os seus cargos de foco.')
     } catch (e) { setMuseSearchErr(String(e?.message || e)) }
     setMuseSearchBusy(false)
+  }
+  // Busca pelo navegador (Catho, LinkedIn, Indeed, Sólides, Glassdoor):
+  // abre a busca da plataforma com o cargo principal de foco, numa nova
+  // aba, para o Muse ler os resultados e adicionar as vagas à fila. O
+  // servidor não busca nessas plataformas: Catho e Glassdoor bloqueiam o
+  // datacenter (403 provado por probe) e LinkedIn, Indeed e Sólides não
+  // têm busca no servidor. Sem cargo de foco, não há busca.
+  const openMuseSearch = (platformId) => {
+    const terms = museSearchTerms(prefs)
+    if (!terms.length) { setMuseSearchErr('Nenhum cargo de foco em Configurações para buscar vagas.'); return }
+    const link = searchLinks(terms[0], { city: prefs.city || '', mode: prefs.remote === 'sim' ? 'remoto' : 'qualquer', easyApply: false }).find((l) => l.id === platformId)
+    if (!link) return
+    const now = new Date().toISOString()
+    setMuseSearch((s) => ({ ...(s || { jobs: [], at: null, terms: [] }), platforms: { ...(s?.platforms || {}), [platformId]: { searchedAt: now, found: null } } }))
+    window.open(link.url, '_blank', 'noopener,noreferrer')
   }
   // Vaga achada na busca entra na fila como as do Mercado (queueItem +
   // dedupeKey); o kit vem depois, com "Preparar fila", e aí ela entra na
@@ -567,14 +584,35 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       {!ext.installed && (
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
           <h3 className="text-sm font-medium">Buscar novas vagas com a ajuda do Muse</h3>
-          <p className="mt-1 text-xs text-slate-500">O Muse busca vagas novas da Gupy pelos seus cargos de foco, você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
-          <p className="mt-1 text-xs text-slate-500">Fontes consultadas: Gupy (via servidor) · Catho não consultada — a Catho só é buscada com a extensão instalada.</p>
+          <p className="mt-1 text-xs text-slate-500">O Muse busca vagas novas nas 6 plataformas pelos seus cargos de foco: a Gupy, direto pelo servidor; as outras, abrindo a busca no site, com o seu login. Você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
+          <p className="mt-1 text-xs text-slate-500">Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides e Glassdoor pelo navegador (abre a busca no site, com o seu login).</p>
+          <ul className="mt-3 space-y-1">
+            {MUSE_SEARCH_PLATFORMS.map((p) => {
+              const name = PLATFORMS.find((x) => x.id === p.id)?.name || p.id
+              const st = (museSearch?.platforms || {})[p.id] || {}
+              const inQueue = queue.filter((x) => x.platform === p.id && (x.status === 'fila' || x.status === 'kit')).length
+              return (
+                <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                  <span className="font-medium">{name}</span>
+                  <span className="text-xs text-slate-500">{p.via === 'servidor' ? 'via servidor' : 'pelo navegador — precisa do login'}</span>
+                  <span className="text-xs text-slate-400">{st.searchedAt ? `buscada às ${new Date(st.searchedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${p.via === 'servidor' && typeof st.found === 'number' ? ` · ${st.found} encontrada${st.found !== 1 ? 's' : ''}` : ''}` : 'ainda não buscada'}</span>
+                  <span className="text-xs text-slate-400">· {inQueue} enviável{inQueue !== 1 ? 'eis' : ''} com o Muse</span>
+                  {p.via === 'servidor' ? (
+                    <button disabled={museSearchBusy} onClick={searchMuseJobs} title={museSearchTerms(prefs).length ? `Buscar vagas novas da Gupy para: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+                      <Play className="h-3 w-3" aria-hidden="true" />
+                      {museSearchBusy ? 'Buscando…' : 'Buscar novas vagas'}
+                    </button>
+                  ) : (
+                    <button onClick={() => openMuseSearch(p.id)} title={museSearchTerms(prefs).length ? `Abrir a busca da ${name} para ${museSearchTerms(prefs)[0]} — o Muse lê os resultados e adiciona as vagas à fila` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="ml-auto inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+                      Abrir busca
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
           {museSearch?.at && <p className="mt-2 text-xs text-slate-500">Busca → fila → kit → envio: {museSearchCounts.found} encontrada{museSearchCounts.found !== 1 ? 's' : ''} · {museSearchCounts.fila} na fila · {museSearchCounts.kit} com kit pronto · {museSearchCounts.sendable} enviáveis com o Muse · buscada em {new Date(museSearch.at).toLocaleString('pt-BR')}</p>}
           {museSearchHidden > 0 && <p className="mt-1 text-xs text-slate-500">{museSearchHidden} vaga{museSearchHidden !== 1 ? 's' : ''} de empresas da sua lista de exclusão não aparece{museSearchHidden !== 1 ? 'm' : ''} aqui.</p>}
-          <button disabled={museSearchBusy} onClick={searchMuseJobs} title={museSearchTerms(prefs).length ? `Buscar vagas novas da Gupy para: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="mt-2 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-            <Play className="h-4 w-4" aria-hidden="true" />
-            {museSearchBusy ? 'Buscando…' : 'Buscar novas vagas'}
-          </button>
           {museSearchCounts.fila + museSearchCounts.kit > 0 && <p className="mt-2 text-xs text-slate-500">Depois de adicionar, toque em “Preparar fila” para gerar o kit — aí a vaga entra na rodada do Muse.</p>}
           {museSearchErr && <p className="mt-2 text-xs text-rose-600">{museSearchErr}</p>}
           {museSearchVisible.length > 0 && (

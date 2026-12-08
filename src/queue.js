@@ -353,6 +353,20 @@ export function museSearchTerms(prefs) {
   return [...new Set(roles)].slice(0, 12)
 }
 
+// Busca nas 6 plataformas no Modo Muse (07/12/2026): só a Gupy é buscada
+// pelo servidor (a API pública aceita o datacenter); as outras 5 são
+// buscadas pelo navegador, abrindo a busca do site com o login da usuária
+// — Catho e Glassdoor bloqueiam o datacenter (403 provado por probe) e
+// LinkedIn, Indeed e Sólides não têm busca no servidor.
+export const MUSE_SEARCH_PLATFORMS = [
+  { id: 'gupy', via: 'servidor' },
+  { id: 'catho', via: 'navegador' },
+  { id: 'linkedin', via: 'navegador' },
+  { id: 'indeed', via: 'navegador' },
+  { id: 'solides', via: 'navegador' },
+  { id: 'glassdoor', via: 'navegador' },
+]
+
 // Confirmação do Muse registrada no sistema (07/12/2026): quando o Muse
 // conclui o envio no site da plataforma e retorna a vaga como enviada, o
 // item vira 'enviada' com a origem 'muse' — distinta da confirmação manual
