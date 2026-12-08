@@ -153,8 +153,8 @@ check('confirmação Muse: sem evidência, nota padrão', confirmMuseSent({ id: 
 check('confirmação Muse: null devolve null (negativo)', confirmMuseSent(null) === null)
 check('confirmação Muse: rodada avança com o item confirmado pelo Muse', (() => { const r = startMuseRound(q); const qm = q.map((x) => (x.id === 'a' ? confirmMuseSent(x, 'ok') : x)); const adv = advanceMuseRound(r, qm); return adv.currentId === 'b' && adv.sentIds.join(',') === 'a' && adv.status === 'ativa' })())
 check('confirmação Muse: manual continua com origem manual', confirmOutcome({ id: 'a', status: 'fila' }, 'enviada').confirmedMode === 'manual')
-check('confirmação Muse: botão do painel usa confirmMuse, lista usa confirmManual', /onClick=\{\(\) => confirmMuse\(museCurrent\)\}/.test(aq) && /onClick=\{\(\) => confirmManual\(q, 'enviada'\)\}/.test(aq))
-check('confirmação Muse: renderização distingue muse', /q\.confirmedMode === 'muse' \? ' \(com a ajuda do Muse\)'/.test(aq))
+check('confirmação Muse: botão do painel usa confirmMuse, lista usa confirmManual (no menu "Ações")', /onClick=\{\(\) => confirmMuse\(museCurrent\)\}/.test(aq) && /setOpenMenuId\(null\); confirmManual\(q, 'enviada'\)/.test(aq))
+check('confirmação Muse: renderização distingue muse (sufixo em lastRunLabel)', /confirmedMode === 'muse' \? ' \(com a ajuda do Muse\)'/.test(queueJs))
 check('confirmação Muse: item em fila sem confirmação não vira enviada (negativo)', q.find((x) => x.id === 'a').status === 'fila')
 
 // 13. Busca nas 6 plataformas no modo (Gupy via servidor; demais pelo navegador).

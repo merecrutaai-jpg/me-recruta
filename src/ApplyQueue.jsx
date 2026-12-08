@@ -21,7 +21,7 @@ import {
   normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
   confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
   applyPrepareResults, SENDING_NOTE, isStuckSending, recoverStuckSending, missingBatchResults,
-  usageToday, markMuseSearchOpened, prepareLocalSummary,
+  usageToday, markMuseSearchOpened, prepareLocalSummary, lastRunLabel,
   platformFromUrl, isTestJob, validExternalUrl, externalAppRecord, externalDuplicate,
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound, museRoundProgress,
   advanceMuseRound, stopMuseRound, museStopItem,
@@ -64,6 +64,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [page, setPage] = useState(1)
   const [skipFor, setSkipFor] = useState(null)
   const [skipReason, setSkipReason] = useState('')
+  const [openMenuId, setOpenMenuId] = useState(null) // menu de ações do cartão (um aberto por vez)
   const [learnedMsg, setLearnedMsg] = useState('')
   // Kit da vaga (Fase 1): tela por vaga + importação pelo servidor.
   const [importMode, setImportMode] = useState('link')
@@ -944,13 +945,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                         {q.failure && <span className="block text-xs text-red-700">{q.failure.message}</span>}
                         {q.note && !q.failure && <span className="block text-xs text-slate-500">{q.note}</span>}
                         {q.status === 'pulada' && q.skipReason && <span className="block text-xs text-slate-500">Motivo: {q.skipReason}</span>}
-                        {q.confirmedAt && q.status === 'enviada' && <span className="block text-xs text-slate-500">Confirmada em {new Date(q.confirmedAt).toLocaleDateString('pt-BR')}{q.confirmedMode === 'manual' ? ' (manual)' : q.confirmedMode === 'muse' ? ' (com a ajuda do Muse)' : ' (automática)'}</span>}
-                        {q.status === 'enviada' && q.sentKit && (
-                          <span className="block">
-                            <button onClick={() => viewSentKit(q)} title={sentKitLabel(q.sentKit)} className="text-xs text-sky-700 underline">Ver o currículo enviado</button>
-                            {sentKitMsg.id === q.id && sentKitMsg.text && <span className="block text-xs text-rose-600">{sentKitMsg.text}</span>}
-                          </span>
-                        )}
+                        {(() => { const l = lastRunLabel(q); return l ? <span className="block text-xs text-slate-500">{l}</span> : null })()}
+                        {q.status === 'enviada' && q.sentKit && sentKitMsg.id === q.id && sentKitMsg.text && <span className="block text-xs text-rose-600">{sentKitMsg.text}</span>}
                         {q.cvHighlights && <span className="block text-xs text-sky-700">O kit destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
                         {q.questions?.length > 0 && q.status === 'voce' && (
                           <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => cleanText(typeof x === 'string' ? x : x.label)).join(' · ')}
@@ -965,22 +961,31 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                           </span>
                         )}
                       </span>
-                      <span className="flex flex-wrap items-center gap-2">
+                      <span className="relative flex flex-wrap items-center gap-2">
                         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${QUEUE_TONE[q.status] || QUEUE_TONE.fila}`}>{QUEUE_LABEL[q.status] || q.status}</span>
-                        <button onClick={() => openKit(q)} title="Abrir o kit desta vaga: aderência, PDF para baixar, respostas para copiar e o botão para abrir a vaga" className="rounded border border-slate-300 px-2 py-0.5 text-xs">Baixar / copiar kit</button>
-                        {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button onClick={() => setAnswering(q)} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Responder</button>}
-                        {q.answers && Object.values(q.answers).some((v) => String(v || '').trim()) && (
-                          <button onClick={() => learnFromItem(q)} title="Salvar as respostas deste item no banco de respostas, sem abrir outra tela" className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">Salvar respostas no banco</button>
-                        )}
-                        {q.status !== 'enviada' && (
+                        <button aria-haspopup="menu" aria-expanded={openMenuId === q.id} onClick={() => setOpenMenuId(openMenuId === q.id ? null : q.id)} className="rounded border border-slate-300 px-2 py-0.5 text-xs font-medium">Ações</button>
+                        {openMenuId === q.id && (
                           <>
-                            <button onClick={() => confirmManual(q, 'enviada')} title="Confirmar em 1 clique: registra a candidatura em Candidaturas e no Painel" className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">Marquei como enviada</button>
-                            <button onClick={() => { setSkipFor(q.id); setSkipReason('') }} className="rounded border border-slate-300 px-2 py-0.5 text-xs">Pulei</button>
-                            <button onClick={() => confirmManual(q, 'voce', 'Precisa de ajuda — revise as respostas ou a vaga.')} className="rounded border border-amber-300 px-2 py-0.5 text-xs text-amber-800">Precisa de ajuda</button>
+                            <span className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} aria-hidden="true" />
+                            <span role="menu" className="absolute right-0 top-full z-20 mt-1 flex w-56 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+                              <button role="menuitem" onClick={() => { setOpenMenuId(null); openKit(q) }} title="Abrir o kit desta vaga: aderência, PDF para baixar, respostas para copiar e o botão para abrir a vaga" className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-slate-100">Baixar / copiar kit</button>
+                              {q.status === 'enviada' && q.sentKit && <button role="menuitem" onClick={() => { setOpenMenuId(null); viewSentKit(q) }} title={sentKitLabel(q.sentKit)} className="w-full rounded px-2 py-1.5 text-left text-xs text-sky-700 hover:bg-slate-100">Ver o currículo enviado</button>}
+                              {q.status === 'voce' && q.questions?.length > 0 && typeof q.questions[0] === 'object' && !q.unknownFormat && <button role="menuitem" onClick={() => { setOpenMenuId(null); setAnswering(q) }} className="w-full rounded px-2 py-1.5 text-left text-xs font-medium text-amber-800 hover:bg-slate-100">Responder</button>}
+                              {q.answers && Object.values(q.answers).some((v) => String(v || '').trim()) && (
+                                <button role="menuitem" onClick={() => { setOpenMenuId(null); learnFromItem(q) }} title="Salvar as respostas deste item no banco de respostas, sem abrir outra tela" className="w-full rounded px-2 py-1.5 text-left text-xs font-medium text-emerald-800 hover:bg-slate-100">Salvar respostas no banco</button>
+                              )}
+                              {q.status !== 'enviada' && (
+                                <>
+                                  <button role="menuitem" onClick={() => { setOpenMenuId(null); confirmManual(q, 'enviada') }} title="Confirmar em 1 clique: registra a candidatura em Candidaturas e no Painel" className="w-full rounded px-2 py-1.5 text-left text-xs font-medium text-emerald-800 hover:bg-slate-100">Marquei como enviada</button>
+                                  <button role="menuitem" onClick={() => { setOpenMenuId(null); setSkipFor(q.id); setSkipReason('') }} className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-slate-100">Pulei</button>
+                                  <button role="menuitem" onClick={() => { setOpenMenuId(null); confirmManual(q, 'voce', 'Precisa de ajuda — revise as respostas ou a vaga.') }} className="w-full rounded px-2 py-1.5 text-left text-xs text-amber-800 hover:bg-slate-100">Precisa de ajuda</button>
+                                </>
+                              )}
+                              {(q.status !== 'fila' && q.status !== 'kit' && q.status !== 'enviada' || q.failure) && <button role="menuitem" onClick={() => { setOpenMenuId(null); setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '', failure: undefined, skipReason: '' } : y))) }} className="w-full rounded px-2 py-1.5 text-left text-xs text-sky-700 hover:bg-slate-100">Tentar de novo</button>}
+                              <button role="menuitem" onClick={() => { setOpenMenuId(null); setQueue((x) => x.filter((y) => y.id !== q.id)) }} className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-400 hover:bg-slate-100 hover:text-red-600">Tirar</button>
+                            </span>
                           </>
                         )}
-                        {(q.status !== 'fila' && q.status !== 'kit' && q.status !== 'enviada' || q.failure) && <button onClick={() => setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'fila', note: '', failure: undefined, skipReason: '' } : y)))} className="text-xs text-sky-700">Tentar de novo</button>}
-                        <button onClick={() => setQueue((x) => x.filter((y) => y.id !== q.id))} className="text-xs text-slate-400 hover:text-red-600">Tirar</button>
                       </span>
                     </li>
                   ))}
