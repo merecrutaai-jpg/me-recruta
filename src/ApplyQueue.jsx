@@ -10,6 +10,7 @@ import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
 import JobKit from './JobKit'
 import MuseProfile from './MuseProfile'
+import MuseDailyPrompt from './MuseDailyPrompt'
 import { importJob, prepareQueue, getKit } from './kitApi'
 import { fetchGupyResults, collectMuseJobs } from './market'
 import { searchLinks } from './Search'
@@ -640,6 +641,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
             </ul>
           )}
         </div>
+        <MuseDailyPrompt />
         <MuseProfile museProfile={museProfile} setMuseProfile={setMuseProfile} prefs={prefs} />
         </>
       )}

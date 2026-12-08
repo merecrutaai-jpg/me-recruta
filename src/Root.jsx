@@ -3,6 +3,7 @@ import App from './App'
 import Auth from './Auth'
 import Landing from './Landing'
 import ExtensionBanner from './ExtensionBanner'
+import { isMobileApp } from './isMobileApp'
 import { supabase, initStore } from './supabase'
 
 // Sem Supabase configurado (ex.: rodando local sem .env), o painel abre em modo local.
@@ -48,10 +49,11 @@ export default function Root() {
   else if (!ready) page = <p className="p-8 text-slate-500">Carregando seus dados…</p>
   else page = <App key={userId} user={session.user} onSignOut={() => { sessionStorage.setItem('mr:signingOut', '1'); return supabase.auth.signOut({ scope: 'local' }) }} />
   // O aviso da extensão só aparece para quem já entrou: na tela de login ele
-  // empurrava o formulário para baixo da dobra (Fase 0).
+  // empurrava o formulário para baixo da dobra (Fase 0). No celular ou com o
+  // app instalado ele nem aparece: lá o fluxo é o Modo Muse, não a extensão.
   return (
     <>
-      {session && !recovery && <ExtensionBanner />}
+      {session && !recovery && !isMobileApp() && <ExtensionBanner />}
       {page}
     </>
   )

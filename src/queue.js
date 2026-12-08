@@ -367,6 +367,20 @@ export const MUSE_SEARCH_PLATFORMS = [
   { id: 'glassdoor', via: 'navegador' },
 ]
 
+// Prompt diário do Modo Muse no celular (08/12/2026): texto pronto para a
+// usuária copiar e colar no chat com o Muse (ver MuseDailyPrompt.jsx). Não
+// há deep link nem esquema de abertura do app Muse no repo — o caminho é
+// copiar e colar. O prompt manda o Muse fazer a rodada do dia: entrar no
+// Me Recruta, logar nas 6 plataformas com as sessões do navegador do
+// celular, buscar vagas novas nos cargos de foco (só remoto, Brasil),
+// preparar a fila e enviar os currículos pelo Me Recruta, marcando como
+// enviado só após confirmação no site. As regras duras vão no texto:
+// nunca a vaga fictícia de teste, nunca inventar dados, inglês "básico a
+// intermediário", pretensão R$ 15.000 e piso R$ 6.000, parar em
+// teste/verificação ou pergunta sem resposta no kit/banco. Sem dados
+// pessoais no texto (nada de e-mail): o prompt é genérico.
+export const MUSE_DAILY_PROMPT = `Use o Me Recruta (me-recruta.pages.dev) com a minha conta para buscar vagas e enviar currículos hoje. Entre nas plataformas LinkedIn, Catho, Gupy, Indeed, Sólides e Glassdoor com os logins já salvos no navegador do celular e confira se estou logada em cada uma. Busque vagas novas nos meus cargos de foco das Configurações, só remotas no Brasil. Adicione as novas à fila, prepare a fila para gerar os kits e envie os currículos com a ajuda do Muse, marcando cada vaga como enviada só depois de confirmar o envio no site da plataforma. Repita isso todos os dias. Regras: nunca envie a vaga fictícia de teste; nunca invente dados ou competências — use só o currículo e o banco de respostas; o meu nível de inglês é básico a intermediário (nunca responda Avançado, C1 nem cite Duolingo); a pretensão salarial é R$ 15.000 e aceito acima de R$ 6.000; se a vaga pedir teste ou verificação, ou tiver pergunta sem resposta no kit ou no banco, pare a vaga e me avise qual é a pergunta.`
+
 // Confirmação do Muse registrada no sistema (07/12/2026): quando o Muse
 // conclui o envio no site da plataforma e retorna a vaga como enviada, o
 // item vira 'enviada' com a origem 'muse' — distinta da confirmação manual

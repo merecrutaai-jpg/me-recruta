@@ -9,6 +9,7 @@ import { acceptedModes, allModes, modeLabel } from './workModes'
 import { QUEUE_KEY, queueItem } from './ApplyQueue'
 import { dedupeKey } from './queue'
 import InstallExtension from './InstallExtension'
+import { isMobileApp } from './isMobileApp'
 import { cleanText } from './text'
 
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
@@ -177,7 +178,7 @@ export default function Market({ ext, prefs, setPrefs, skills, resume, goTo }) {
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900 shadow-sm">
           <h3 className="font-semibold">Sem a extensão, a busca roda pelo servidor</h3>
           <p className="mt-1">A Gupy é consultada direto pelo servidor, sem instalar nada — os números e as vagas abaixo são só da Gupy. A Catho só aparece com a extensão instalada no Chrome do computador, porque ela bloqueia consultas vindas do servidor.</p>
-          <div className="mt-3"><InstallExtension /></div>
+          {!isMobileApp() && <div className="mt-3"><InstallExtension /></div>}
         </div>
       )}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
