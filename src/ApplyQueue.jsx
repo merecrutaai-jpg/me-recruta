@@ -9,6 +9,7 @@ import { AUTO_PLATFORMS, autoCfg, prepareLimits } from './autoApply'
 import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
 import JobKit from './JobKit'
+import MuseProfile from './MuseProfile'
 import { importJob, prepareQueue, getKit } from './kitApi'
 import { fetchGupyResults, collectMuseJobs } from './market'
 import { searchLinks } from './Search'
@@ -22,6 +23,7 @@ import {
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound, museRoundProgress,
   advanceMuseRound, stopMuseRound, museStopItem,
   MUSE_SEARCH_KEY, MUSE_SEARCH_PLATFORMS, museSearchTerms, confirmMuseSent,
+  MUSE_PROFILE_KEY,
 } from './queue'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
@@ -83,6 +85,9 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [museSearch, setMuseSearch] = useStored(MUSE_SEARCH_KEY, { jobs: [], at: null, terms: [] })
   const [museSearchBusy, setMuseSearchBusy] = useState(false)
   const [museSearchErr, setMuseSearchErr] = useState('')
+  // Modo Muse: análise de perfil por plataforma (registrada pelo Muse ao
+  // navegar; persistida como o resto da fila).
+  const [museProfile, setMuseProfile] = useStored(MUSE_PROFILE_KEY, {})
 
   // PDF da vaga (fallback local do kit, via extensão): texto da vaga (lido pela
   // extensão) + currículo base → PDF (sem texto novo).
@@ -582,6 +587,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         </div>
       )}
       {!ext.installed && (
+        <>
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
           <h3 className="text-sm font-medium">Buscar novas vagas com a ajuda do Muse</h3>
           <p className="mt-1 text-xs text-slate-500">O Muse busca vagas novas nas 6 plataformas pelos seus cargos de foco: a Gupy, direto pelo servidor; as outras, abrindo a busca no site, com o seu login. Você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
@@ -634,6 +640,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
             </ul>
           )}
         </div>
+        <MuseProfile museProfile={museProfile} setMuseProfile={setMuseProfile} prefs={prefs} />
+        </>
       )}
       <p className="text-xs text-slate-500">
         Envio diário: {auto.enabled ? `ligado a partir das ${auto.hour}h — ` + AUTO_PLATFORMS.filter((p) => p.ready).map((p) => `${p.name} ${auto.platforms[p.id]?.on ? `${todayLog[p.id] || 0}/${auto.platforms[p.id].limit} hoje` : 'pausado'}`).join(' · ') : 'desligado (Configurações)'}

@@ -379,3 +379,109 @@ export function confirmMuseSent(item, evidence = '') {
   const ev = String(evidence || '').trim()
   return { ...item, status: 'enviada', confirmedAt: now, confirmedMode: 'muse', note: ev ? `Enviado pelo Muse — ${ev}` : 'Enviado pelo Muse.', failure: undefined }
 }
+
+// Análise de perfil no Modo Muse (celular sem extensão, 08/12/2026): o Muse
+// abre o perfil da usuária em cada plataforma no navegador, compara com o
+// currículo base e registra aqui o que melhorar. O app só exibe e registra
+// — a análise em si é feita pelo agente navegando; nada é lido nem alterado
+// automaticamente (ao contrário da análise da aba "Plano por plataforma",
+// que usa a extensão para ler o perfil e a IA para comparar). O estado vive
+// em `localStorage` (`er.museProfile`, sincronizado com a conta via
+// `user_state` como o resto da fila). Por plataforma:
+// { updatedAt, items: [{ id, label, status, note }], resumo }.
+export const MUSE_PROFILE_KEY = 'er.museProfile'
+// Status de cada item do checklist: ok (certo), melhorar (existe mas pode
+// melhorar) ou falta (não existe no perfil). Sem status = ainda não analisado.
+export const MUSE_PROFILE_STATUSES = {
+  ok: { label: 'OK', tone: 'bg-emerald-100 text-emerald-800' },
+  melhorar: { label: 'Melhorar', tone: 'bg-amber-100 text-amber-800' },
+  falta: { label: 'Faltando', tone: 'bg-rose-100 text-rose-800' },
+}
+// Checklist de análise por plataforma: genérico para as 6, com os itens
+// específicos que o código já conhece (URL personalizada só no LinkedIn,
+// teste Profiler só na Sólides). A lista de plataformas de cada item vem dos
+// passos de src/platforms.js: pretensão salarial só existe no perfil da
+// Catho e do Indeed; currículo anexado só no Indeed e no Glassdoor;
+// disponibilidade só no Indeed; resumo/sobre não existe no perfil da Catho,
+// do Indeed nem da Sólides.
+export const MUSE_PROFILE_ITEMS = [
+  { id: 'foto', label: 'Foto de perfil', platforms: ['linkedin', 'catho', 'gupy', 'indeed', 'solides', 'glassdoor'] },
+  { id: 'titulo', label: 'Título / objetivo com o cargo-alvo', platforms: ['linkedin', 'catho', 'indeed', 'glassdoor'] },
+  { id: 'resumo', label: 'Resumo / Sobre', platforms: ['linkedin', 'gupy', 'glassdoor'] },
+  { id: 'experiencia', label: 'Experiência (cargos, datas e resultados)', platforms: ['linkedin', 'catho', 'gupy', 'indeed', 'solides', 'glassdoor'] },
+  { id: 'habilidades', label: 'Habilidades (só as confirmadas do currículo)', platforms: ['linkedin', 'catho', 'gupy', 'indeed', 'solides', 'glassdoor'] },
+  { id: 'formacao', label: 'Formação', platforms: ['linkedin', 'catho', 'gupy', 'indeed', 'solides', 'glassdoor'] },
+  { id: 'localizacao', label: 'Localização', platforms: ['linkedin', 'catho', 'gupy', 'indeed', 'solides', 'glassdoor'] },
+  { id: 'contato', label: 'Contato / e-mail atualizado', platforms: ['linkedin', 'catho', 'gupy', 'indeed', 'solides', 'glassdoor'] },
+  { id: 'curriculo', label: 'Currículo anexado (PDF atualizado)', platforms: ['indeed', 'glassdoor'] },
+  { id: 'pretensao', label: 'Pretensão salarial', platforms: ['catho', 'indeed'] },
+  { id: 'disponibilidade', label: 'Disponibilidade / modalidade (remoto)', platforms: ['indeed'] },
+  { id: 'links', label: 'Links (LinkedIn, GitHub, portfólio)', platforms: ['linkedin', 'gupy', 'solides', 'glassdoor'] },
+  { id: 'url', label: 'URL personalizada do perfil', platforms: ['linkedin'] },
+  { id: 'teste', label: 'Teste comportamental (Profiler) feito', platforms: ['solides'] },
+]
+export function museProfileItems(platformId) {
+  return MUSE_PROFILE_ITEMS.filter((it) => it.platforms.includes(platformId))
+}
+// Página do perfil de cada plataforma: as mesmas URLs da análise da aba
+// "Plano por plataforma" (src/ProfileAudit.jsx); o Glassdoor não tem URL de
+// perfil no código — usa a home da plataforma (src/platforms.js). Nada aqui
+// foi inventado: "Abrir perfil" abre a página da conta/perfil do site.
+export const MUSE_PROFILE_PLATFORMS = [
+  { id: 'linkedin', home: 'https://www.linkedin.com/in/me/' },
+  { id: 'catho', home: 'https://www.catho.com.br/curriculo/' },
+  { id: 'indeed', home: 'https://profile.indeed.com/' },
+  { id: 'gupy', home: 'https://portal.gupy.io/candidate/curriculum' },
+  { id: 'solides', home: 'https://perfil.vagas.solides.com.br/' },
+  { id: 'glassdoor', home: 'https://www.glassdoor.com.br/' },
+]
+// Registra (ou atualiza) um item da análise de uma plataforma. Status
+// inválido, item desconhecido ou plataforma vazia não tocam no estado; sem
+// status e sem nota, o item é removido (volta a "não analisado"). O rótulo
+// do item é guardado junto, para a análise registrada continuar legível se
+// o checklist mudar. Sem itens e sem resumo, a plataforma some do registro.
+export function setMuseProfileItem(profile, platformId, itemId, status, note = '', now = new Date()) {
+  const p = { ...(profile || {}) }
+  if (!platformId || !itemId) return p
+  const st = status || ''
+  if (st && !MUSE_PROFILE_STATUSES[st]) return p
+  const item = MUSE_PROFILE_ITEMS.find((x) => x.id === itemId)
+  if (!item) return p
+  const n = String(note || '').trim()
+  const prev = p[platformId] || { updatedAt: null, items: [], resumo: '' }
+  const items = (prev.items || []).filter((x) => x.id !== itemId)
+  if (st || n) items.push({ id: itemId, label: item.label, status: st, note: n })
+  const next = { ...prev, updatedAt: now.toISOString(), items }
+  if (!next.items.length && !String(next.resumo || '').trim()) { delete p[platformId]; return p }
+  p[platformId] = next
+  return p
+}
+// Resumo da análise de uma plataforma (texto livre do agente). Resumo vazio
+// apaga o resumo guardado, sem apagar os itens.
+export function setMuseProfileSummary(profile, platformId, resumo = '', now = new Date()) {
+  const p = { ...(profile || {}) }
+  if (!platformId) return p
+  const prev = p[platformId] || { updatedAt: null, items: [], resumo: '' }
+  const r = String(resumo || '').trim()
+  const next = { ...prev, updatedAt: now.toISOString(), resumo: r }
+  if (!next.items.length && !r) { delete p[platformId]; return p }
+  p[platformId] = next
+  return p
+}
+// Apaga a análise registrada de uma plataforma (para analisar de novo).
+export function clearMuseProfile(profile, platformId) {
+  const p = { ...(profile || {}) }
+  delete p[platformId]
+  return p
+}
+// Totais da seção: plataformas com análise registrada e itens por status.
+export function museProfileCounts(profile) {
+  const entries = Object.values(profile || {})
+  let ok = 0, melhorar = 0, falta = 0
+  for (const e of entries) for (const it of e?.items || []) {
+    if (it.status === 'ok') ok++
+    else if (it.status === 'melhorar') melhorar++
+    else if (it.status === 'falta') falta++
+  }
+  return { analyzed: entries.filter((e) => (e?.items || []).length || String(e?.resumo || '').trim()).length, ok, melhorar, falta }
+}
