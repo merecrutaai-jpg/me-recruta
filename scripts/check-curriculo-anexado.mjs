@@ -136,7 +136,7 @@ check('ApplyQueue: openKit faz backfill do enviado antigo', /q\.status === 'envi
 check('ApplyQueue: viewSentKit existe e abre o pdf_url', /const viewSentKit = async \(q\)/.test(aq) && /window\.open\(r\.pdf_url, '_blank', 'noopener,noreferrer'\)/.test(aq))
 check('ApplyQueue: viewSentKit regenera o PDF do kit quando não há pdf_url', /jobPdf\(resume, r\.job\.description \|\| '', r\.job\.title \|\| q\.title\)/.test(aq))
 check('ApplyQueue: viewSentKit não muda status (sem setJobCv)', !/viewSentKit[\s\S]{0,2000}setJobCv/.test(aq))
-check('ApplyQueue: cartão do enviado tem "Ver o currículo enviado"', /q\.status === 'enviada' && q\.sentKit && \(/.test(aq) && /Ver o currículo enviado/.test(aq))
+check('ApplyQueue: cartão do enviado tem "Ver o currículo enviado" (no menu "Ações")', /q\.status === 'enviada' && q\.sentKit && <button role="menuitem" onClick=\{\(\) => \{ setOpenMenuId\(null\); viewSentKit\(q\) \}\}/.test(aq) && /Ver o currículo enviado/.test(aq))
 check('ApplyQueue: botão usa o rótulo do sentKit', /title=\{sentKitLabel\(q\.sentKit\)\}/.test(aq))
 check('ApplyQueue: falha ao abrir mostra mensagem no item', /Não consegui abrir o currículo enviado agora\. Tente abrir o kit da vaga\./.test(aq))
 

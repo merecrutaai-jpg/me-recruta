@@ -252,6 +252,58 @@ export function confirmOutcome(item, outcome, note = '') {
   return item
 }
 
+// Data e hora da última execução de uma candidatura (12/2026): o evento
+// mais recente do item, para o cartão mostrar "executada pela última vez
+// em ...". Candidatos: confirmedAt, resultAt, cvAt, addedAt. Regras: compara
+// as datas (Date.parse), não a ordem dos campos; empate desempata por
+// prioridade enviada > tentativa > kit > adicionada (o envio pela extensão
+// grava confirmedAt === resultAt com o mesmo r.at); confirmedAt só é
+// 'enviada' quando status === 'enviada' — com status 'pulada'/'voce' ele é
+// o carimbo da confirmação manual daquele desfecho (kinds 'pulada'/'voce');
+// data inválida é ignorada. Sem timestamp válido → null.
+export function lastRunAt(item) {
+  if (!item || typeof item !== 'object') return null
+  const cands = []
+  const push = (at, kind, priority) => {
+    const t = Date.parse(at)
+    if (!Number.isNaN(t)) cands.push({ at: new Date(t).toISOString(), kind, priority, t })
+  }
+  if (item.confirmedAt) {
+    const kind = item.status === 'enviada' ? 'enviada' : item.status === 'pulada' ? 'pulada' : item.status === 'voce' ? 'voce' : null
+    if (kind) push(item.confirmedAt, kind, 4)
+  }
+  if (item.resultAt) push(item.resultAt, 'tentativa', 3)
+  if (item.cvAt) push(item.cvAt, 'kit', 2)
+  if (item.addedAt) push(item.addedAt, 'adicionada', 1)
+  if (!cands.length) return null
+  cands.sort((a, b) => (b.t - a.t) || (b.priority - a.priority))
+  return { at: cands[0].at, kind: cands[0].kind }
+}
+
+// Texto pt-BR da última execução, com data e hora: "Enviada em 08/12/2026
+// às 09:35 (com a ajuda do Muse)". Sem timestamp válido → ''.
+export function lastRunLabel(item) {
+  const last = lastRunAt(item)
+  if (!last) return ''
+  let when = ''
+  try {
+    const d = new Date(last.at)
+    if (Number.isNaN(d.getTime())) return ''
+    when = `${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+  } catch { return '' }
+  switch (last.kind) {
+    case 'enviada': {
+      const mode = item?.confirmedMode === 'manual' ? ' (manual)' : item?.confirmedMode === 'muse' ? ' (com a ajuda do Muse)' : ' (automática)'
+      return `Enviada em ${when}${mode}`
+    }
+    case 'tentativa': return `Última tentativa em ${when}`
+    case 'kit': return `Kit pronto em ${when}`
+    case 'pulada': return `Pulada em ${when}`
+    case 'voce': return `Marcada como precisa de você em ${when}`
+    default: return `Adicionada em ${when}`
+  }
+}
+
 // Registro em Candidaturas (er.apps) gerado pela confirmação manual — é o que
 // alimenta o contador do Painel e o relatório copiável. Currículo enviado
 // anexado (12/2026): o registro carrega a referência do kit enviado
