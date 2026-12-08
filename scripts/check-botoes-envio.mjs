@@ -30,8 +30,12 @@ check('envio: botão primário com ícone Play e rótulo explícito', /<Play cla
 check('envio: rótulo traz as plataformas dos currículos', /pending\.map\(\(q\) => q\.platform\)\)\]\.map\(\(id\) => PLATFORMS\.find\(\(p\) => p\.id === id\)\?\.name/.test(aq))
 check('envio: sem rótulo antigo genérico', !/Enviar com a extensão/.test(aq))
 
-// 3. Estados desabilitados explicando o porquê
-check('envio: desabilitado sem extensão, com motivo', /disabled=\{!ext\.installed \|\| !pending\.length\}/.test(aq) && /O envio automático precisa da extensão instalada/.test(aq))
+// 3. Estados desabilitados explicando o porquê. Sem extensão, o botão
+// automático não aparece desabilitado: entra o botão "Enviar com a ajuda do
+// Muse" (habilitado quando há itens enviáveis) — ver check-modo-muse.mjs.
+check('envio: sem extensão, o botão automático some e entra o modo Muse', /\{ext\.installed \? \(/.test(aq) && /: !museActive && \(/.test(aq) && /Enviar com a ajuda do Muse/.test(aq))
+check('envio: com extensão, o botão desabilita sem vaga na fila', /disabled=\{!pending\.length\}/.test(aq))
+check('envio: aviso de que o automático precisa da extensão continua', /O envio automático precisa da extensão instalada/.test(aq))
 check('envio: desabilitado sem vaga na fila, com motivo', /Nenhuma vaga na fila para enviar/.test(aq))
 
 // 4. Cartão de status durante o envio: progresso + ações com ícone e rótulo
