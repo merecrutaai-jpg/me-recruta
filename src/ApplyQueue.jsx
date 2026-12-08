@@ -22,6 +22,7 @@ import {
   confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
   applyPrepareResults, SENDING_NOTE, isStuckSending, recoverStuckSending, missingBatchResults,
   usageToday, markMuseSearchOpened, prepareLocalSummary,
+  platformFromUrl, isTestJob, validExternalUrl, externalAppRecord, externalDuplicate,
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound, museRoundProgress,
   advanceMuseRound, stopMuseRound, museStopItem,
   MUSE_SEARCH_KEY, MUSE_SEARCH_PLATFORMS, museSearchTerms, confirmMuseSent,
@@ -38,7 +39,7 @@ const AUTO = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, l
 
 export function queueItem({ url, title, company, modes, platform, queueId }) {
   const u = normalizeUrl(url)
-  const plat = platform || (/catho\.com\.br/.test(u) ? 'catho' : /gupy\.io/.test(u) ? 'gupy' : /linkedin\.com/.test(u) ? 'linkedin' : /indeed\.com/.test(u) ? 'indeed' : /solides/.test(u) ? 'solides' : /glassdoor\.com/.test(u) ? 'glassdoor' : 'outra')
+  const plat = platform || platformFromUrl(u)
   // queueId (Fase 3): o id da vaga no servidor (jobs.id). Sem ele a extensão
   // não consegue confirmar o envio pela API — o registro fica só local.
   return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString(), ...(queueId ? { queueId } : {}) }
@@ -263,57 +264,102 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     return serverUsed ? rows.map((r) => ({ ...r, used: serverUsed[r.id] ?? r.used })) : rows
   })()
 
-  const add = async () => {
+  // Adiciona uma vaga à fila (link ou texto colado). opts.url/mode/title/
+  // company permitem reusar o fluxo a partir de outro formulário (vaga
+  // externa): sem eles, usa o estado do formulário de importação. Devolve
+  // true quando a vaga entrou na fila (ou já estava nela) e false quando
+  // falhou — quem chama decide a mensagem. A vaga fictícia de teste nunca
+  // entra na fila, por nenhum caminho.
+  const add = async (opts = {}) => {
     setErr(''); setImportMsg('')
+    const url = opts.url || link
+    const mode = opts.mode || importMode
     // Fase 1: o servidor importa (extrai metadados públicos, deduplica, calcula
     // aderência). Sem as tabelas, cai no fluxo local — a vaga entra na fila
     // do navegador do mesmo jeito, sem extensão.
     // Falha do servidor guardada para a mensagem: sem ela, o ramo de texto
     // colado abaixo só conseguiria mostrar um erro genérico.
     let serverErr = null
-    if (importMode === 'link') {
-      const r = await importJob({ url: link })
+    if (mode === 'link') {
+      const r = await importJob({ url })
       if (r.ok) {
-        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setLink(''); return }
+        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setLink(''); return true }
+        if (isTestJob({ title: r.job?.title, company: r.job?.company })) { setErr('Essa é a vaga fictícia de teste — ela nunca entra na fila.'); return false }
         // O servidor não devolve aderência no import: calcula aqui, no
         // navegador, com o currículo base (matchScore é puro, sem IA).
         const score = matchScore(r.job?.description || '', resume).score ?? r.match_score ?? null
-        const item = queueItem({ url: r.job?.url || link, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
+        const item = queueItem({ url: r.job?.url || url, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
         item.match_score = score
         setQueue(upsertQueueItems(queue, [item])); setLink('')
         setImportMsg(`Vaga adicionada — aderência ${score == null ? 'não calculada' : `${score}%`}. Toque em “Preparar fila” para gerar o kit.`)
-        return
+        return true
       }
-      if (r.error !== 'tabelas_nao_aplicadas' && r.error !== 'sem_rede' && r.error !== 'login_necessario') { setErr(r.message || 'Não consegui importar este link. Cole o texto da vaga abaixo.'); return }
+      if (r.error !== 'tabelas_nao_aplicadas' && r.error !== 'sem_rede' && r.error !== 'login_necessario') { setErr(r.message || 'Não consegui importar este link. Cole o texto da vaga abaixo.'); return false }
       serverErr = r
       // tabelas não aplicadas / sem rede / sem sessão: fluxo local.
     } else {
-      if (rawText.trim().length < 80) { setErr('Cole o texto completo da vaga (título, empresa e descrição).'); return }
+      if (rawText.trim().length < 80) { setErr('Cole o texto completo da vaga (título, empresa e descrição).'); return false }
       const r = await importJob({ rawText, platform: rawPlatform })
       if (r.ok) {
-        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setRawText(''); setRawPlatform('outra'); return }
+        if (r.deduped) { setImportMsg('Essa vaga já estava na fila — não dupliquei.'); setRawText(''); setRawPlatform('outra'); return true }
+        if (isTestJob({ title: r.job?.title, company: r.job?.company })) { setErr('Essa é a vaga fictícia de teste — ela nunca entra na fila.'); return false }
         // Aderência calculada no navegador (ver o ramo de link acima).
         const score = matchScore(r.job?.description || '', resume).score ?? r.match_score ?? null
         const item = queueItem({ url: r.job?.url, title: r.job?.title, company: r.job?.company, platform: r.job?.platform, modes: acceptedModes(prefs), queueId: r.job?.id })
         item.match_score = score
         setQueue(upsertQueueItems(queue, [item])); setRawText(''); setRawPlatform('outra')
         setImportMsg(`Vaga adicionada a partir do texto — aderência ${score == null ? 'não calculada' : `${score}%`}. Toque em “Preparar fila” para gerar o kit.`)
-        return
+        return true
       }
       serverErr = r
     }
-    if (importMode === 'text') {
+    if (mode === 'text') {
       // Texto colado sem servidor: sem hash não dá para deduplicar nem
       // guardar a vaga — mostra o erro real do servidor (mensagem ou código),
       // em vez de um genérico, para a próxima falha ser diagnosticável na tela.
       setErr(serverErr?.message || (serverErr?.error === 'sem_rede' ? 'Sem conexão com o servidor. Verifique a internet e tente de novo em instantes.' : serverErr?.error) || 'Não consegui importar o texto agora (servidor indisponível). Tente de novo em instantes.')
-      return
+      return false
     }
-    const it = queueItem({ url: link.trim() })
-    if (!/^https:\/\//.test(it.url)) return setErr('Cole o link da vaga.')
-    if (queue.some((q) => dedupeKey(q) === dedupeKey(it))) return setErr('Essa vaga já está na fila.')
+    const it = queueItem({ url: url.trim(), title: opts.title, company: opts.company })
+    if (!/^https:\/\//.test(it.url)) { setErr('Cole o link da vaga.'); return false }
+    if (queue.some((q) => dedupeKey(q) === dedupeKey(it))) { setErr('Essa vaga já está na fila.'); return false }
     setQueue((q) => [it, ...q]); setLink('')
     setImportMsg('Vaga adicionada na fila deste navegador. O servidor não estava disponível — prepare o kit depois, quando houver conexão.')
+    return true
+  }
+
+  // Vaga externa (12/2026): um só formulário para colar um link e dizer
+  // "já enviei por fora" (só para mapear quantos currículos já foram
+  // enviados) ou "coloca na fila para a plataforma enviar". O destino
+  // "Já enviada" cria só o registro em Candidaturas — não entra na fila,
+  // não gera kit e não consome o limite do dia. O destino "Na fila" reusa
+  // o `add` acima (servidor + fallback local), sem duplicar a lógica.
+  const [extLink, setExtLink] = useState('')
+  const [extTitle, setExtTitle] = useState('')
+  const [extCompany, setExtCompany] = useState('')
+  const [extDest, setExtDest] = useState('enviada')
+  const [extMsg, setExtMsg] = useState('')
+  const [extErr, setExtErr] = useState('')
+  const addExternal = async () => {
+    setExtErr(''); setExtMsg('')
+    const url = validExternalUrl(extLink)
+    if (!url) { setExtErr('Cole um link válido da vaga (começando com http:// ou https://).'); return }
+    if (isTestJob({ title: extTitle, company: extCompany })) { setExtErr('Essa é a vaga fictícia de teste — ela nunca pode ser enviada nem registrada.'); return }
+    if (extCompany && excludedBy(extCompany, excluded)) { setExtErr(`Empresa na sua lista de exclusão (${excludedBy(extCompany, excluded)}) — não registrar nem candidatar.`); return }
+    const dup = externalDuplicate({ queue, apps }, url)
+    if (dup === 'fila') { setExtErr('Essa vaga já está na fila.'); return }
+    if (dup === 'registrada') { setExtErr('Essa vaga já está registrada em Candidaturas.'); return }
+    if (extDest === 'enviada') {
+      setApps((a) => [externalAppRecord({ url, title: extTitle, company: extCompany }), ...a])
+      setExtLink(''); setExtTitle(''); setExtCompany('')
+      setExtMsg('Registrada como enviada por fora — só para o seu mapeamento. Não entrou na fila nem consumiu o limite do dia.')
+      return
+    }
+    const ok = await add({ url, mode: 'link', title: extTitle, company: extCompany })
+    if (ok) {
+      setExtLink(''); setExtTitle(''); setExtCompany('')
+      setExtMsg('Vaga adicionada à fila — toque em “Preparar fila” para gerar o kit.')
+    } else setExtErr('Não consegui adicionar à fila — confira a mensagem de erro acima.')
   }
 
   // Preparar fila (Fase 1): gera os kits no servidor (PDF + respostas +
@@ -748,6 +794,22 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       {importMsg && <p className="text-sm text-emerald-700">{importMsg}</p>}
       {prepareMsg && <p className="text-sm text-slate-600">{prepareMsg}</p>}
       {err && <p className="text-sm text-red-700">{err}</p>}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h3 className="text-sm font-medium">Adicionar vaga externa</h3>
+        <p className="mt-1 text-xs text-slate-500">Enviou o currículo por fora da plataforma? Cole o link para mapear quantos currículos já foram enviados — o registro não entra na fila, não gera kit e não consome o limite do dia. Ou coloque o link na fila para a plataforma enviar.</p>
+        <div className="mt-3 grid gap-2 md:grid-cols-2">
+          <input value={extLink} onChange={(e) => setExtLink(e.target.value)} placeholder="Link da vaga (https://...)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
+          <input value={extTitle} onChange={(e) => setExtTitle(e.target.value)} placeholder="Cargo (opcional)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
+          <input value={extCompany} onChange={(e) => setExtCompany(e.target.value)} placeholder="Empresa (opcional)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
+          <div className="flex flex-wrap items-center gap-4 text-sm text-slate-700">
+            <label className="flex items-center gap-1.5"><input type="radio" name="ext-dest" checked={extDest === 'enviada'} onChange={() => setExtDest('enviada')} className="h-4 w-4 accent-slate-900" />Já enviada (por fora)</label>
+            <label className="flex items-center gap-1.5"><input type="radio" name="ext-dest" checked={extDest === 'fila'} onChange={() => setExtDest('fila')} className="h-4 w-4 accent-slate-900" />Na fila (a plataforma envia)</label>
+          </div>
+        </div>
+        <button onClick={addExternal} className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50">Adicionar vaga externa</button>
+        {extMsg && <p className="mt-2 text-sm text-emerald-700">{extMsg}</p>}
+        {extErr && <p className="mt-2 text-sm text-red-700">{extErr}</p>}
+      </div>
       {job?.running && job.current && <p className="text-sm text-sky-700">Agora: {job.current}</p>}
       {!job?.running && job?.stopped && job?.pending?.length > 0 && <p className="text-sm text-slate-600">Envio parado com {job.pending.length} vaga(s) sem tentar: elas continuam na fila.</p>}
       <UsagePanel queue={queue} apps={apps} prefs={prefs} />

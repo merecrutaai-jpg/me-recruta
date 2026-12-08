@@ -78,6 +78,66 @@ export function dedupeKey(item) {
   return `${normalizeUrl(item?.url || item?.id || '')}|${norm(item?.company || '')}|${norm(item?.title || '')}`
 }
 
+// Plataforma deduzida da URL (mesma regra do queueItem, em ApplyQueue.jsx).
+export function platformFromUrl(raw) {
+  const u = normalizeUrl(raw)
+  return /catho\.com\.br/.test(u) ? 'catho'
+    : /gupy\.io/.test(u) ? 'gupy'
+    : /linkedin\.com/.test(u) ? 'linkedin'
+    : /indeed\.com/.test(u) ? 'indeed'
+    : /solides/.test(u) ? 'solides'
+    : /glassdoor\.com/.test(u) ? 'glassdoor' : 'outra'
+}
+
+// Vaga fictícia de teste (nunca pode ser enviada): identificada por título +
+// empresa. A regra é do processo, não do envio — nenhum formulário (a
+// importação por link/texto nem a vaga externa) pode colocá-la na fila.
+export function isTestJob({ title, company } = {}) {
+  return /analista de suporte junior/.test(norm(title || '')) && /empresa ficticia teste/.test(norm(company || ''))
+}
+
+// Link externo válido: http(s) com host. Devolve a URL normalizada ou ''.
+export function validExternalUrl(raw) {
+  const s = String(raw || '').trim()
+  if (!/^https?:\/\//i.test(s)) return ''
+  try {
+    const u = new URL(s)
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return ''
+  } catch { return '' }
+  return normalizeUrl(s)
+}
+
+// Registro em Candidaturas (er.apps) de vaga enviada POR FORA da plataforma:
+// só mapeia quantos currículos já foram enviados. Não entra na fila, não
+// gera kit e não é pego pelo preparar/envio automático. Conta no total de
+// Enviada (status), mas NÃO no uso do dia: usageToday ignora registros
+// externos, porque os limites diários governam o que a plataforma ainda
+// vai enviar — o envio por fora já aconteceu.
+export function externalAppRecord({ url, title, company, platform, date = new Date() } = {}) {
+  const link = validExternalUrl(url)
+  return {
+    id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now() + Math.random()),
+    platform: platform || platformFromUrl(link),
+    company: cleanText(company),
+    role: cleanText(title),
+    link,
+    fit: '',
+    status: 'Enviada',
+    date: date.toLocaleDateString('pt-BR'),
+    externo: true,
+  }
+}
+
+// Duplicata de link externo: mesmo link normalizado já na fila ('fila') ou
+// já registrado em Candidaturas ('registrada'); null quando é novo.
+export function externalDuplicate({ queue = [], apps = [] } = {}, url) {
+  const link = validExternalUrl(url)
+  if (!link) return null
+  if ((queue || []).some((q) => normalizeUrl(q.url || q.id || '') === link)) return 'fila'
+  if ((apps || []).some((a) => normalizeUrl(a.link || '') === link)) return 'registrada'
+  return null
+}
+
 export function migrateQueueItem(item) {
   const it = { ...item }
   const old = it.status
@@ -246,7 +306,11 @@ export function usageToday({ queue = [], apps = [], prefs = {}, now = new Date()
   const today = now.toLocaleDateString('pt-BR')
   const cfg = autoCfg(prefs)
   const sentLinks = new Set()
-  for (const a of apps) if (a?.status === 'Enviada' && a.date === today && a.link) sentLinks.add(normalizeUrl(a.link))
+  // Registros externos (enviados por fora, `externo: true`) NÃO entram no
+  // uso do dia: eles contam no total de Enviada, mas o envio já aconteceu —
+  // os limites diários governam só o que a plataforma ainda vai enviar, e a
+  // capacidade restante do dia não pode ser reduzida por eles.
+  for (const a of apps) if (a?.status === 'Enviada' && !a.externo && a.date === today && a.link) sentLinks.add(normalizeUrl(a.link))
   for (const q of queue) {
     if (q?.status !== 'enviada' || !q.confirmedAt) continue
     try { if (new Date(q.confirmedAt).toLocaleDateString('pt-BR') === today) sentLinks.add(normalizeUrl(q.url)) } catch { /* data inválida */ }
