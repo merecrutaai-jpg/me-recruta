@@ -276,3 +276,92 @@ export function learnAnswer(question, answer) {
   if (ID_DOC_Q.test(q)) return { ok: false, error: 'Dado pessoal: não é guardado no banco de respostas.' }
   return { ok: true, key: qaKey(q), question: q, answer: a }
 }
+
+// Modo Muse (celular sem extensão, 07/12/2026): rodada guiada em que o Muse
+// abre cada vaga no navegador, preenche com o kit, anexa o PDF e confirma.
+// Não depende da extensão nem do `ready` das plataformas: todas entram
+// (Catho, LinkedIn, Indeed, Gupy, Sólides e Glassdoor), sempre no fluxo
+// manual (kit + abrir vaga). Puro e testável em Node, como o resto deste
+// módulo. O estado da rodada vive em `localStorage` (`er.museRound`,
+// sincronizado com a conta via `user_state` como o resto da fila).
+export const MUSE_ROUND_KEY = 'er.museRound'
+// Motivos de parada da rodada. 'manual' é parar sem motivo específico; os
+// demais registram o motivo também no item atual (ver museStopItem).
+export const MUSE_STOP_REASONS = {
+  login: { code: 'login', label: 'login na plataforma', message: 'A plataforma pediu login/cadastro. Entre no site e tente de novo.' },
+  verificacao: { code: 'verificacao', label: 'verificação (captcha)', message: 'A plataforma pediu uma verificação (captcha ou confirmação). Resolva na página da vaga e tente de novo.' },
+  teste: { code: 'teste', label: 'teste da vaga', message: 'A vaga inclui um teste que só você pode fazer. Abra a vaga e faça o teste.' },
+  'sem-resposta': { code: 'questionario', label: 'pergunta sem resposta', message: 'A vaga tem uma pergunta sem resposta verdadeira no currículo: responda na página da vaga ou no banco de respostas.' },
+}
+// Enviáveis no modo Muse: Na fila ou Kit pronto, em qualquer plataforma.
+export function museSendable(queue) {
+  return (queue || []).filter((q) => q?.status === 'fila' || q?.status === 'kit')
+}
+// Cria a rodada a partir da fila atual; sem enviável, não há rodada (null).
+export function startMuseRound(queue, now = new Date()) {
+  const items = museSendable(queue)
+  if (!items.length) return null
+  return { startedAt: now.toISOString(), itemIds: items.map((i) => i.id), sentIds: [], currentId: items[0].id, status: 'ativa', stopReason: null, stopNote: '', stoppedAt: null }
+}
+export function museRoundProgress(round) {
+  const total = round?.itemIds?.length || 0
+  const sent = round?.sentIds?.length || 0
+  return { sent, total, done: total > 0 && sent >= total }
+}
+// Próximo item da rodada ainda enviável (na ordem da fila). Um item pode
+// ter saído de fila/kit fora do painel (ex.: "Marquei como enviada" na
+// lista) — a rodada pula para o próximo sem perder o progresso.
+export function nextMuseItem(round, queue) {
+  if (!round || round.status !== 'ativa') return null
+  const sendable = new Set(museSendable(queue).map((q) => q.id))
+  return (round.itemIds || []).map((id) => (queue || []).find((q) => q.id === id)).find((q) => q && sendable.has(q.id)) || null
+}
+// Reconcilia a rodada com a fila: confirmações feitas fora do painel contam
+// como enviadas, e a rodada avança para o próximo enviável ou conclui.
+export function advanceMuseRound(round, queue) {
+  if (!round) return null
+  const sentIds = [...new Set([...(round.sentIds || []), ...(round.itemIds || []).filter((id) => (queue || []).find((x) => x.id === id)?.status === 'enviada')])]
+  const next = nextMuseItem({ ...round, sentIds }, queue)
+  if (!next) return { ...round, sentIds, currentId: null, status: 'concluida', stoppedAt: round.stoppedAt || new Date().toISOString() }
+  return { ...round, sentIds, currentId: next.id, status: 'ativa' }
+}
+export function stopMuseRound(round, reason, note = '') {
+  if (!round) return null
+  const r = MUSE_STOP_REASONS[reason]
+  return { ...round, status: 'parada', stopReason: reason || 'manual', stopNote: note || r?.message || '', stoppedAt: new Date().toISOString() }
+}
+// Registra o motivo da parada no item atual, no mesmo formato das falhas da
+// extensão: login/verificação/teste viram 'nao-enviada' com failure (e o
+// botão "Tentar de novo"); pergunta sem resposta vira 'voce' (Precisa de
+// você). Motivo desconhecido não toca no item.
+export function museStopItem(item, reason) {
+  if (!item) return item
+  const now = new Date().toISOString()
+  if (reason === 'sem-resposta') return { ...item, status: 'voce', note: MUSE_STOP_REASONS['sem-resposta'].message, confirmedAt: now, confirmedMode: 'manual' }
+  const r = MUSE_STOP_REASONS[reason]
+  if (!r) return item
+  return { ...item, status: 'nao-enviada', note: '', failure: { code: r.code, message: r.message } }
+}
+
+// Busca de novas vagas no Modo Muse (07/12/2026): os termos são os cargos
+// de foco (prefs.roles, separados por vírgula, ponto-e-vírgula, barra ou
+// pipe), até 12 — o mesmo teto da busca da Gupy no servidor. Sem cargo de
+// foco, não há busca (a seção do modo explica o porquê).
+export const MUSE_SEARCH_KEY = 'er.museSearch'
+export function museSearchTerms(prefs) {
+  const roles = String(prefs?.roles || '').split(/[,;/|]/).map((s) => s.trim()).filter(Boolean)
+  return [...new Set(roles)].slice(0, 12)
+}
+
+// Confirmação do Muse registrada no sistema (07/12/2026): quando o Muse
+// conclui o envio no site da plataforma e retorna a vaga como enviada, o
+// item vira 'enviada' com a origem 'muse' — distinta da confirmação manual
+// ('manual') e da automática da extensão ('extension') —, a data e a
+// evidência do site na nota. A rodada avança pela reconciliação existente
+// (advanceMuseRound já conta 'enviada'). Sem item, devolve null.
+export function confirmMuseSent(item, evidence = '') {
+  if (!item) return null
+  const now = new Date().toISOString()
+  const ev = String(evidence || '').trim()
+  return { ...item, status: 'enviada', confirmedAt: now, confirmedMode: 'muse', note: ev ? `Enviado pelo Muse — ${ev}` : 'Enviado pelo Muse.', failure: undefined }
+}

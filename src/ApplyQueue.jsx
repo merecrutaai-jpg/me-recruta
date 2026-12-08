@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Play, Pause, Square, RotateCcw, FileText, Send } from 'lucide-react'
+import { Play, Pause, Square, RotateCcw, FileText, Send, Plus } from 'lucide-react'
 import { supabase, useStored } from './supabase'
 import { cleanText } from './text'
 import { exclusionList, excludedBy } from './exclusions'
-import { acceptedModes, modeLabel } from './workModes'
+import { acceptedModes, allModes, modeLabel } from './workModes'
 import AnswerPanel from './AnswerPanel'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
 import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
 import JobKit from './JobKit'
 import { importJob, prepareQueue, getKit } from './kitApi'
+import { fetchGupyResults, collectMuseJobs } from './market'
 import { matchScore } from '../lib/kit.js'
 import { PIPO } from './mascote'
 import {
@@ -17,6 +18,9 @@ import {
   normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
   confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
   applyPrepareResults, SENDING_NOTE, isStuckSending, recoverStuckSending, missingBatchResults,
+  MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound, museRoundProgress,
+  advanceMuseRound, stopMuseRound, museStopItem,
+  MUSE_SEARCH_KEY, museSearchTerms, confirmMuseSent,
 } from './queue'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
@@ -67,6 +71,17 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [kitData, setKitData] = useState(null)
   const [kitLoading, setKitLoading] = useState(false)
   const [kitError, setKitError] = useState('')
+  // Modo Muse (celular sem extensão): rodada guiada persistida como o resto
+  // da fila (localStorage + user_state). O Muse abre cada vaga no navegador,
+  // preenche com o kit, anexa o PDF e confirma; a rodada para com motivo em
+  // login, verificação, teste ou pergunta sem resposta.
+  const [museRound, setMuseRound] = useStored(MUSE_ROUND_KEY, null)
+  const [museStopReason, setMuseStopReason] = useState('login')
+  // Modo Muse: busca de vagas novas (persistida como o resto da fila).
+  // Guarda as vagas encontradas, quando foram buscadas e com quais termos.
+  const [museSearch, setMuseSearch] = useStored(MUSE_SEARCH_KEY, { jobs: [], at: null, terms: [] })
+  const [museSearchBusy, setMuseSearchBusy] = useState(false)
+  const [museSearchErr, setMuseSearchErr] = useState('')
 
   // PDF da vaga (fallback local do kit, via extensão): texto da vaga (lido pela
   // extensão) + currículo base → PDF (sem texto novo).
@@ -326,6 +341,23 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   }
   const pending = queue.filter((q) => (q.status === 'fila' || q.status === 'kit') && AUTO[q.platform])
   const retryable = queue.filter((q) => (q.status === 'nao-enviada' || q.status === 'voce') && AUTO[q.platform] && !q.unknownFormat)
+  // Enviáveis no modo Muse: Na fila ou Kit pronto, em qualquer plataforma
+  // (não depende da extensão nem do `ready` da plataforma).
+  const musePending = museSendable(queue)
+  const museActive = museRound?.status === 'ativa'
+  const museCurrent = museActive ? queue.find((q) => q.id === museRound.currentId) || null : null
+  const museProgress = museRoundProgress(museRound)
+  // Busca do modo: vagas encontradas (sem as de empresas excluídas) e onde
+  // cada uma está no encadeamento busca → fila → kit → envio.
+  const museSearchVisible = (museSearch?.jobs || []).filter((j) => !excludedBy(j.company, excluded))
+  const museSearchHidden = (museSearch?.jobs || []).length - museSearchVisible.length
+  const museSearchInQueue = museSearchVisible.map((j) => queue.find((x) => dedupeKey(x) === dedupeKey(queueItem({ ...j, title: j.name }))) || null)
+  const museSearchCounts = {
+    found: museSearchVisible.length,
+    fila: museSearchInQueue.filter((x) => x?.status === 'fila').length,
+    kit: museSearchInQueue.filter((x) => x?.status === 'kit').length,
+    sendable: museSearchInQueue.filter((x) => x && (x.status === 'fila' || x.status === 'kit')).length,
+  }
 
   // Confirmação em 1 clique (Fase 2): alimenta a fila e Candidaturas ao mesmo
   // tempo — a confirmação manual cria o registro que aparece no Painel e no
@@ -339,11 +371,70 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     }
     setSkipFor(null); setSkipReason('')
   }
+  // Confirmação do Muse (só no botão do painel do modo): o item vira
+  // 'enviada' com origem 'muse' e a rodada avança pela reconciliação com a
+  // fila (efeito abaixo). A lista continua com confirmManual (origem
+  // 'manual'); a confirmação manual fora da rodada continua como antes.
+  const confirmMuse = (q, evidence = '') => {
+    const updated = confirmMuseSent(q, evidence)
+    setQueue((x) => x.map((y) => (y.id === q.id ? updated : y)))
+    const rec = appRecord(updated)
+    setApps((a) => (a.some((x) => x.link === rec.link) ? a.map((x) => (x.link === rec.link ? { ...x, status: 'Enviada', date: rec.date } : x)) : [rec, ...a]))
+  }
   const markOpened = (q) => {
     if (q.status === 'fila' || q.status === 'kit') {
       setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, status: 'aberta', openedAt: new Date().toISOString() } : y)))
     }
   }
+  // Modo Muse: iniciar a rodada e parar com motivo. A confirmação de envio
+  // no painel usa confirmMuse (origem 'muse') — a rodada avança pela
+  // reconciliação com a fila (efeito abaixo).
+  const startMuse = () => {
+    const round = startMuseRound(queue)
+    if (round) setMuseRound(round)
+  }
+  const stopMuse = (reason) => {
+    if (!museRound) return
+    const current = queue.find((q) => q.id === museRound.currentId)
+    if (current && reason && reason !== 'manual') {
+      setQueue((x) => x.map((y) => (y.id === current.id ? museStopItem(y, reason) : y)))
+    }
+    setMuseRound(stopMuseRound(museRound, reason || 'manual'))
+  }
+  // Modo Muse: buscar vagas novas no servidor (só Gupy, sem extensão) pelos
+  // cargos de foco. Sem busca automática ao abrir o app e sem cron: só no
+  // botão "Buscar novas vagas". A Catho não é consultada sem a extensão.
+  const searchMuseJobs = async () => {
+    const terms = museSearchTerms(prefs)
+    if (!terms.length) { setMuseSearchErr('Nenhum cargo de foco em Configurações para buscar vagas.'); return }
+    setMuseSearchErr(''); setMuseSearchBusy(true)
+    try {
+      const modes = acceptedModes(prefs)
+      const results = await fetchGupyResults(terms, modes)
+      const jobs = collectMuseJobs(results, modes)
+      setMuseSearch({ jobs, at: new Date().toISOString(), terms })
+      if (!jobs.length) setMuseSearchErr('Nenhuma vaga nova da Gupy para os seus cargos de foco.')
+    } catch (e) { setMuseSearchErr(String(e?.message || e)) }
+    setMuseSearchBusy(false)
+  }
+  // Vaga achada na busca entra na fila como as do Mercado (queueItem +
+  // dedupeKey); o kit vem depois, com "Preparar fila", e aí ela entra na
+  // rodada do Muse.
+  const addMuseJob = (j) => setQueue((q) => {
+    const modes = acceptedModes(prefs)
+    const it = queueItem({ ...j, title: j.name, modes: allModes(modes) ? [] : modes })
+    return q.some((x) => dedupeKey(x) === dedupeKey(it)) ? q : [it, ...q]
+  })
+  // Reconciliação da rodada com a fila: uma confirmação feita fora do painel
+  // (ex.: "Marquei como enviada" na lista) avança a rodada para o próximo
+  // enviável ou conclui; sem isso a rodada ficaria presa no item enviado.
+  useEffect(() => {
+    if (!museRound || museRound.status !== 'ativa') return
+    const next = advanceMuseRound(museRound, queue)
+    if (!next) return
+    if (next.currentId !== museRound.currentId || next.status !== museRound.status || (next.sentIds?.length || 0) !== (museRound.sentIds?.length || 0)) setMuseRound(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue, museRound])
   // "Aprender resposta": salva as respostas do item no banco, sem reabrir a
   // edição em outra tela. Valida no servidor (POST /api/qa/learn) e grava
   // no banco local mesmo se a rede falhar.
@@ -386,7 +477,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-semibold">Candidaturas</h2>
-          <p className="text-sm text-slate-500">O kit da vaga é o modo padrão e não precisa de extensão: prepare a fila e candidate-se com o PDF adaptado e as respostas prontas. A extensão é opcional — com ela instalada, o envio automático abre cada vaga em segundo plano, pula empresas da sua lista de exclusão e modalidades fora de “{modeLabel(acceptedModes(prefs))}”, recusa ofertas pagas, responde questionários com a IA (só com fatos do seu currículo e das Configurações) e segue até o fim da fila; você pode pausar, continuar ou parar. Hoje o automático funciona na Catho, no LinkedIn (Candidatura simplificada) e no Indeed (candidatura pelo Indeed).</p>
+          <p className="text-sm text-slate-500">O kit da vaga é o modo padrão e não precisa de extensão: prepare a fila e candidate-se com o PDF adaptado e as respostas prontas. A extensão é opcional — com ela instalada, o envio automático abre cada vaga em segundo plano, pula empresas da sua lista de exclusão e modalidades fora de “{modeLabel(acceptedModes(prefs))}”, recusa ofertas pagas, responde questionários com a IA (só com fatos do seu currículo e das Configurações) e segue até o fim da fila; você pode pausar, continuar ou parar. Hoje o automático funciona na Catho, no LinkedIn (Candidatura simplificada) e no Indeed (candidatura pelo Indeed). Sem extensão, dá para enviar com a ajuda do Muse: ele abre cada vaga no navegador, preenche com o kit, anexa o PDF e confirma — e para em login, verificação, teste ou pergunta sem resposta.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {!job?.running && (
@@ -402,21 +493,31 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                 className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 text-sm font-medium text-sky-800 disabled:opacity-50">
                 Abrir próxima vaga
               </button>
-              <button disabled={!ext.installed || !pending.length}
-                title={!ext.installed
-                  ? 'O envio automático precisa da extensão instalada — sem ela, o kit funciona: prepare a fila, abra a vaga e candidate-se com o PDF e as respostas prontas.'
-                  : pending.length
+              {ext.installed ? (
+                <button disabled={!pending.length}
+                  title={pending.length
                     ? `Enviar ${pending.length} currículo${pending.length > 1 ? 's' : ''} com a extensão (${[...new Set(pending.map((q) => q.platform))].map((id) => PLATFORMS.find((p) => p.id === id)?.name || id).join(', ')}). A extensão abre cada vaga e envia seu currículo; você pode pausar ou parar a qualquer momento.`
                     : 'Nenhuma vaga na fila para enviar (precisa estar com status Na fila ou Kit pronto, numa plataforma com envio automático).'}
-                onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-                <Play className="h-4 w-4" aria-hidden="true" />
-                {pending.length ? `Enviar ${pending.length} currículo${pending.length > 1 ? 's' : ''} — ${[...new Set(pending.map((q) => q.platform))].map((id) => PLATFORMS.find((p) => p.id === id)?.name || id).join(', ')}` : 'Enviar currículos'}
-              </button>
+                  onClick={() => (needConfirm ? setConfirm(pending) : start(pending))}
+                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  {pending.length ? `Enviar ${pending.length} currículo${pending.length > 1 ? 's' : ''} — ${[...new Set(pending.map((q) => q.platform))].map((id) => PLATFORMS.find((p) => p.id === id)?.name || id).join(', ')}` : 'Enviar currículos'}
+                </button>
+              ) : !museActive && (
+                <button disabled={!musePending.length}
+                  title={musePending.length
+                    ? `Enviar ${musePending.length} currículo${musePending.length > 1 ? 's' : ''} com a ajuda do Muse (${[...new Set(musePending.map((q) => q.platform))].map((id) => PLATFORMS.find((p) => p.id === id)?.name || id).join(', ')}). O Muse abre cada vaga no navegador, preenche com o kit, anexa o PDF e confirma; para e chama você em login, verificação, teste ou pergunta sem resposta.`
+                    : 'Nenhuma vaga na fila para enviar com a ajuda do Muse (precisa estar com status Na fila ou Kit pronto).'}
+                  onClick={startMuse}
+                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  {musePending.length ? `Enviar com a ajuda do Muse — ${musePending.length} currículo${musePending.length > 1 ? 's' : ''}` : 'Enviar com a ajuda do Muse'}
+                </button>
+              )}
             </>
           )}
-          <p className="w-full text-xs text-slate-500">“Preparar fila” só gera o kit de cada vaga (PDF adaptado + respostas) no servidor — não envia nada. O envio dos currículos começa no botão “Enviar currículos” (precisa da extensão instalada).</p>
-          {!ext.installed && !job?.running && <span className="text-xs text-slate-500">Envio automático indisponível sem a extensão — o kit funciona sem ela: prepare a fila, abra a vaga e candidate-se com o PDF e as respostas prontas.</span>}
+          <p className="w-full text-xs text-slate-500">“Preparar fila” só gera o kit de cada vaga (PDF adaptado + respostas) no servidor — não envia nada. O envio dos currículos começa no botão “Enviar currículos” (precisa da extensão instalada) ou, sem extensão, no botão “Enviar com a ajuda do Muse”.</p>
+          {!ext.installed && !job?.running && <span className="text-xs text-slate-500">Envio automático indisponível sem a extensão — sem ela, envie com a ajuda do Muse (o botão acima) ou candidate-se com o kit: prepare a fila, abra a vaga e candidate-se com o PDF e as respostas prontas.</span>}
           {job?.running && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2">
               <Send className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
@@ -429,10 +530,73 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
               {job?.running && <button onClick={async () => { await ext.applyStop(); ext.applyJobGet() }} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm text-rose-700"><Square className="h-4 w-4" aria-hidden="true" />Parar envio</button>}
             </div>
           )}
-          {!job?.running && retryable.length > 0 && <button disabled={!ext.installed} title={!ext.installed ? 'O envio automático precisa da extensão instalada.' : 'Tentar de novo as vagas que falharam'} onClick={() => { setQueue((q) => q.map((x) => (retryable.some((r) => r.id === x.id) ? { ...x, status: 'fila', note: 'na fila de novo' } : x))); start(retryable) }}
+          {!job?.running && retryable.length > 0 && <button disabled={!ext.installed} title={!ext.installed ? 'O envio automático precisa da extensão instalada — sem ela, volte a vaga para a fila com “Tentar de novo” na lista e envie com a ajuda do Muse.' : 'Tentar de novo as vagas que falharam'} onClick={() => { setQueue((q) => q.map((x) => (retryable.some((r) => r.id === x.id) ? { ...x, status: 'fila', note: 'na fila de novo' } : x))); start(retryable) }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm"><RotateCcw className="h-4 w-4" aria-hidden="true" />Tentar de novo as que falharam ({retryable.length})</button>}
         </div>
       </div>
+      {museActive && museCurrent && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+          <p className="text-sm font-medium text-emerald-900">Enviando com a ajuda do Muse — {museProgress.sent} de {museProgress.total} enviada{museProgress.total !== 1 ? 's' : ''}</p>
+          <p className="mt-1 text-sm text-emerald-900">
+            Agora: <a href={museCurrent.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 underline">{cleanText(museCurrent.title)}</a>
+            {museCurrent.company ? ` · ${cleanText(museCurrent.company)}` : ''} · {PLATFORMS.find((p) => p.id === museCurrent.platform)?.name || museCurrent.platform}
+          </p>
+          <p className="mt-1 text-xs text-emerald-800">Passos do Muse: navegar → preencher com o kit → anexar o PDF → enviar no site → confirmar aqui.</p>
+          <p className="mt-1 text-xs text-emerald-800">O Muse abre a vaga, preenche com o kit, anexa o PDF, envia e confirma aqui. Você só é chamada se a rodada parar.</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button onClick={() => { markOpened(museCurrent); window.open(museCurrent.url, '_blank', 'noopener,noreferrer') }} className="rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-medium text-sky-800">Abrir vaga</button>
+            <button onClick={() => openKit(museCurrent)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium">Baixar / copiar kit</button>
+            <button onClick={() => confirmMuse(museCurrent)} title="Confirmação do Muse: registra a candidatura em Candidaturas e no Painel, e a rodada avança para a próxima vaga" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">Marquei como enviada</button>
+            <span className="flex flex-wrap items-center gap-2">
+              <select value={museStopReason} onChange={(e) => setMuseStopReason(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm" aria-label="Motivo da parada">
+                {Object.entries(MUSE_STOP_REASONS).map(([id, r]) => <option key={id} value={id}>Parou: {r.label}</option>)}
+              </select>
+              <button onClick={() => stopMuse(museStopReason)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><Square className="h-4 w-4" aria-hidden="true" />Parar rodada</button>
+            </span>
+          </div>
+        </div>
+      )}
+      {museRound && !museActive && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <p className="text-sm text-slate-700">
+            Rodada com o Muse {museRound.status === 'concluida' ? 'concluída' : 'parada'} — {museProgress.sent} de {museProgress.total} enviada{museProgress.total !== 1 ? 's' : ''}{museRound.stopReason && museRound.stopReason !== 'manual' ? ` · parou: ${MUSE_STOP_REASONS[museRound.stopReason]?.label || museRound.stopReason}` : ''}{museRound.stopNote ? ` — ${museRound.stopNote}` : ''}
+          </p>
+          <button onClick={() => setMuseRound(null)} className="mt-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">Nova rodada</button>
+        </div>
+      )}
+      {!ext.installed && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <h3 className="text-sm font-medium">Buscar novas vagas com a ajuda do Muse</h3>
+          <p className="mt-1 text-xs text-slate-500">O Muse busca vagas novas da Gupy pelos seus cargos de foco, você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
+          <p className="mt-1 text-xs text-slate-500">Fontes consultadas: Gupy (via servidor) · Catho não consultada — a Catho só é buscada com a extensão instalada.</p>
+          {museSearch?.at && <p className="mt-2 text-xs text-slate-500">Busca → fila → kit → envio: {museSearchCounts.found} encontrada{museSearchCounts.found !== 1 ? 's' : ''} · {museSearchCounts.fila} na fila · {museSearchCounts.kit} com kit pronto · {museSearchCounts.sendable} enviáveis com o Muse · buscada em {new Date(museSearch.at).toLocaleString('pt-BR')}</p>}
+          {museSearchHidden > 0 && <p className="mt-1 text-xs text-slate-500">{museSearchHidden} vaga{museSearchHidden !== 1 ? 's' : ''} de empresas da sua lista de exclusão não aparece{museSearchHidden !== 1 ? 'm' : ''} aqui.</p>}
+          <button disabled={museSearchBusy} onClick={searchMuseJobs} title={museSearchTerms(prefs).length ? `Buscar vagas novas da Gupy para: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="mt-2 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+            <Play className="h-4 w-4" aria-hidden="true" />
+            {museSearchBusy ? 'Buscando…' : 'Buscar novas vagas'}
+          </button>
+          {museSearchCounts.fila + museSearchCounts.kit > 0 && <p className="mt-2 text-xs text-slate-500">Depois de adicionar, toque em “Preparar fila” para gerar o kit — aí a vaga entra na rodada do Muse.</p>}
+          {museSearchErr && <p className="mt-2 text-xs text-rose-600">{museSearchErr}</p>}
+          {museSearchVisible.length > 0 && (
+            <ul className="mt-2 space-y-1">
+              {museSearchVisible.map((j) => {
+                const inQueue = queue.some((x) => dedupeKey(x) === dedupeKey(queueItem({ ...j, title: j.name })))
+                return (
+                  <li key={j.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                    <a href={j.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 underline">{cleanText(j.name)}</a>
+                    {j.company ? <span className="text-slate-500">· {cleanText(j.company)}</span> : null}
+                    {j.place ? <span className="text-xs text-slate-400">{j.place}</span> : null}
+                    <span className="text-xs text-slate-400">{j.term}</span>
+                    {inQueue
+                      ? <span className="ml-auto text-xs font-medium text-emerald-700">na fila</span>
+                      : <button onClick={() => addMuseJob(j)} title="Só adiciona esta vaga à fila — ainda não envia o currículo" className="ml-auto inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"><Plus className="h-3 w-3" aria-hidden="true" />Adicionar à fila</button>}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      )}
       <p className="text-xs text-slate-500">
         Envio diário: {auto.enabled ? `ligado a partir das ${auto.hour}h — ` + AUTO_PLATFORMS.filter((p) => p.ready).map((p) => `${p.name} ${auto.platforms[p.id]?.on ? `${todayLog[p.id] || 0}/${auto.platforms[p.id].limit} hoje` : 'pausado'}`).join(' · ') : 'desligado (Configurações)'}
         {daily?.state?.lastAt && ` · última busca: ${new Date(daily.state.lastAt).toLocaleString('pt-BR')}`}
@@ -502,7 +666,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                         {q.failure && <span className="block text-xs text-red-700">{q.failure.message}</span>}
                         {q.note && !q.failure && <span className="block text-xs text-slate-500">{q.note}</span>}
                         {q.status === 'pulada' && q.skipReason && <span className="block text-xs text-slate-500">Motivo: {q.skipReason}</span>}
-                        {q.confirmedAt && q.status === 'enviada' && <span className="block text-xs text-slate-500">Confirmada em {new Date(q.confirmedAt).toLocaleDateString('pt-BR')}{q.confirmedMode === 'manual' ? ' (manual)' : ' (automática)'}</span>}
+                        {q.confirmedAt && q.status === 'enviada' && <span className="block text-xs text-slate-500">Confirmada em {new Date(q.confirmedAt).toLocaleDateString('pt-BR')}{q.confirmedMode === 'manual' ? ' (manual)' : q.confirmedMode === 'muse' ? ' (com a ajuda do Muse)' : ' (automática)'}</span>}
                         {q.cvHighlights && <span className="block text-xs text-sky-700">O kit destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
                         {q.questions?.length > 0 && q.status === 'voce' && (
                           <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => cleanText(typeof x === 'string' ? x : x.label)).join(' · ')}
