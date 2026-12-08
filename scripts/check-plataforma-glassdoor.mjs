@@ -11,7 +11,7 @@ import vm from 'node:vm'
 import { detectPlatform } from '../lib/kit.js'
 import { PLATFORMS } from '../src/platforms.js'
 import { AUTO_PLATFORMS } from '../src/autoApply.js'
-import { usageToday } from '../src/queue.js'
+import { usageToday, platformFromUrl } from '../src/queue.js'
 import { DEFAULT_LIMITS, resolvePlatformLimit } from '../functions/api/queue/prepare.js'
 
 let failures = 0
@@ -51,7 +51,7 @@ check('usageToday inclui linha glassdoor (0/5, manual)', !!gdRow && gdRow.used =
 
 // 4. Importação por link e por texto aceita Glassdoor.
 check('kit.js: detectPlatform tem glassdoor', /glassdoor\\.com/.test(kit) && /return 'glassdoor'/.test(kit))
-check('ApplyQueue: queueItem detecta glassdoor', /glassdoor\\.com/.test(applyQueue) && /'glassdoor'/.test(applyQueue))
+check('ApplyQueue: queueItem detecta glassdoor', /platformFromUrl\(u\)/.test(applyQueue) && platformFromUrl('https://www.glassdoor.com.br/Job/x-jobs-SRCH_KO0,1.htm') === 'glassdoor')
 check('ApplyQueue: placeholder do link inclui Glassdoor', /Glassdoor/.test(applyQueue.match(/placeholder="Cole o link[^"]*"/)?.[0] || ''))
 check('ApplyQueue: formulário de texto tem select de plataforma', /aria-label="Plataforma da vaga colada"/.test(applyQueue) && /PLATFORMS\.map\(\(p\) => <option/.test(applyQueue) && /Outra \(site não listado\)/.test(applyQueue))
 check('ApplyQueue: texto colado passa a plataforma ao importJob', /importJob\(\{ rawText, platform: rawPlatform \}\)/.test(applyQueue))

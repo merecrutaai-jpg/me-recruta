@@ -388,7 +388,7 @@ function Applications({ apps, setApps, excluded, ext }) {
   const empty = { platform: PLATFORMS[0].id, company: '', role: '', link: '', fit: '', status: STATUS[0] }
   const [copied, setCopied] = useState(false)
   const isBlocked = (c) => !!excludedBy(c, excluded)
-  const report = () => apps.map((a) => `${a.date} | ${cleanText(a.company) || 'empresa não informada na vaga'} | ${cleanText(a.role)} | ${PLATFORMS.find((p) => p.id === a.platform)?.name} | aderência ${a.fit ? `${a.fit}%` : 'não analisada'} | ${a.status}`).join('\n')
+  const report = () => apps.map((a) => `${a.date} | ${cleanText(a.company) || 'empresa não informada na vaga'} | ${cleanText(a.role)} | ${PLATFORMS.find((p) => p.id === a.platform)?.name} | aderência ${a.fit ? `${a.fit}%` : 'não analisada'} | ${a.status}${a.externo ? ' · por fora' : ''}`).join('\n')
   const copy = async () => { try { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* sem clipboard */ } }
   const [form, setForm] = useState(empty)
   const [filter, setFilter] = useState('todas')
@@ -478,6 +478,7 @@ function Applications({ apps, setApps, excluded, ext }) {
                     onChange={(e) => setApps((all) => all.map((x) => (x.id === a.id ? { ...x, status: e.target.value } : x)))}>
                     {STATUS.map((s) => <option key={s}>{s}</option>)}
                   </select>
+                  {a.externo && <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-800" title="Enviada por fora da plataforma — só para o mapeamento">por fora</span>}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <button onClick={() => setApps((all) => all.filter((x) => x.id !== a.id))} className="text-slate-400 hover:text-red-600">✕</button>
