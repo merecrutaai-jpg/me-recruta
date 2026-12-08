@@ -84,18 +84,18 @@ check('prompt: inglês básico a intermediário, nunca Avançado/C1/Duolingo', /
 check('prompt: pretensão R$ 15.000 e piso R$ 6.000', /R\$ 15\.000/.test(MUSE_DAILY_PROMPT) && /acima de R\$ 6\.000/.test(MUSE_DAILY_PROMPT))
 check('prompt: parar em teste/verificação/pergunta sem resposta', /se a vaga pedir teste ou verificação, ou tiver pergunta sem resposta no kit ou no banco, pare a vaga/.test(MUSE_DAILY_PROMPT))
 check('prompt: sem dado pessoal, nada de e-mail (negativo)', !/@/.test(MUSE_DAILY_PROMPT))
-check('prompt: uma única constante guarda o texto (definida 1x, importada no componente)', (file('src/queue.js').match(/export const MUSE_DAILY_PROMPT = `/g) || []).length === 1 && /import \{ MUSE_DAILY_PROMPT(, [^}]*)? \} from '\.\/queue'/.test(promptJsx))
+check('prompt: uma única constante guarda o texto-base (definida 1x; o componente resolve a variante com museDailyPrompt(prefs))', (file('src/queue.js').match(/export const MUSE_DAILY_PROMPT = `/g) || []).length === 1 && /import \{ museDailyPrompt, canSharePrompt \} from '\.\/queue'/.test(promptJsx) && /const text = museDailyPrompt\(prefs\)/.test(promptJsx))
 
 // 5. Componente do prompt (compartilhar + copiar; sem deep link inventado).
-check('componente: MuseDailyPrompt renderiza o prompt e o botão de copiar', /MUSE_DAILY_PROMPT/.test(promptJsx) && /Copiar prompt/.test(promptJsx) && /Copiado!/.test(promptJsx))
-check('componente: copiar usa a área de transferência', /navigator\.clipboard\.writeText\(MUSE_DAILY_PROMPT\)/.test(promptJsx))
-check('componente: botão "Enviar para o Muse" existe e usa navigator.share com o prompt', /Enviar para o Muse/.test(promptJsx) && /navigator\.share\(\{ text: MUSE_DAILY_PROMPT \}\)/.test(promptJsx))
-check('componente: compartilhar só aparece quando disponível (canSharePrompt)', /canSharePrompt\(\)/.test(promptJsx) && /import \{ MUSE_DAILY_PROMPT, canSharePrompt \} from '\.\/queue'/.test(promptJsx) && /\{shareable && \(/.test(promptJsx))
+check('componente: MuseDailyPrompt renderiza o prompt e o botão de copiar', /\{text\}/.test(promptJsx) && /Copiar prompt/.test(promptJsx) && /Copiado!/.test(promptJsx))
+check('componente: copiar usa a área de transferência', /navigator\.clipboard\.writeText\(text\)/.test(promptJsx))
+check('componente: botão "Enviar para o Muse" existe e usa navigator.share com o prompt', /Enviar para o Muse/.test(promptJsx) && /navigator\.share\(\{ text \}\)/.test(promptJsx))
+check('componente: compartilhar só aparece quando disponível (canSharePrompt)', /canSharePrompt\(undefined, text\)/.test(promptJsx) && /import \{ museDailyPrompt, canSharePrompt \} from '\.\/queue'/.test(promptJsx) && /\{shareable && \(/.test(promptJsx))
 check('componente: botão de copiar mantido como alternativa ao compartilhar', /Enviar para o Muse/.test(promptJsx) && /Copiar prompt/.test(promptJsx))
 check('componente: feedback após compartilhar, sem erro ao cancelar', /Aberto para enviar no Muse — é só tocar em enviar por lá\./.test(promptJsx) && /catch \{ \/\* cancelado ou falhou/.test(promptJsx))
 check('componente: explica que nada é enviado sozinho', /nada é enviado sozinho/.test(promptJsx))
 check('componente: sem compartilhamento, orienta a copiar e colar no chat com o Muse', /cole no chat com o Muse/.test(promptJsx))
-check('componente: ApplyQueue renderiza o prompt no bloco sem extensão', /<MuseDailyPrompt \/>/.test(aq) && /import MuseDailyPrompt from '\.\/MuseDailyPrompt'/.test(aq))
+check('componente: ApplyQueue renderiza o prompt no bloco sem extensão', /<MuseDailyPrompt prefs=\{prefs\} \/>/.test(aq) && /import MuseDailyPrompt from '\.\/MuseDailyPrompt'/.test(aq))
 check('componente: nenhum deep link do Muse inventado (negativo)', !/muse:\/\//.test(allSrc))
 
 // 5b. Disponibilidade do compartilhamento (canSharePrompt, puro em queue.js).

@@ -42,7 +42,7 @@ export default function App({ user, onSignOut }) {
   // abre Configurações já no item certo, sem reabrir outra tela.
   const [bankEdit, setBankEdit] = useState(null)
   const [prefs, setPrefs] = useStored('er.prefs', {
-    name: '', roles: '', city: '', remote: 'sim', salMin: '', salMax: '', blocked: '', source: 'Currículo em anexo',
+    name: '', roles: '', city: '', remote: 'sim', salMin: '', salMax: '', blocked: '', source: 'Currículo em anexo', lusofonoSearch: false,
   })
 
   const ext = useExtension()
@@ -150,7 +150,7 @@ export default function App({ user, onSignOut }) {
         {tab === 'Painel' && (
           <>
             <Dashboard adaptation={adaptation} apps={apps} skills={skills} setSkills={setSkills} ext={ext} prefs={prefs} setPrefs={setPrefs} resume={resume} goTo={setTab} />
-            <div className="mt-10"><Search resume={resume} filters={filters} setFilters={setFilters} roles={roles} setRoles={setRoles} /></div>
+            <div className="mt-10"><Search resume={resume} filters={filters} setFilters={setFilters} roles={roles} setRoles={setRoles} prefs={prefs} /></div>
           </>
         )}
         {tab === 'Mercado' && <Market ext={ext} prefs={prefs} setPrefs={setPrefs} skills={skills} resume={resume} goTo={setTab} />}
@@ -607,6 +607,13 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills, ba
             <option value="ambos">Brasil e exterior</option>
             <option value="exterior">Só vagas no exterior</option>
           </select>) })}
+        <div className="text-sm md:col-span-2">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-slate-900" checked={!!prefs.lusofonoSearch} onChange={(e) => setPrefs((p) => ({ ...p, lusofonoSearch: e.target.checked }))} />
+            <span><span className="font-medium text-slate-700">Buscar vagas fora do Brasil (países de língua portuguesa)</span>
+              <span className="block text-xs text-slate-500">Quando ligado, as buscas do LinkedIn, Indeed e Glassdoor passam a mirar Portugal, Angola, Moçambique, Cabo Verde, Guiné-Bissau, São Tomé e Príncipe e Timor-Leste (Portugal primeiro), só remoto, nos mesmos cargos de foco. Gupy, Catho e Sólides continuam só no Brasil. A fila, o kit e o envio não mudam. A pretensão para vagas de fora segue a regra do prompt diário, não o valor em reais do banco.</span></span>
+          </label>
+        </div>
         {L({ label: 'Cidade para vaga presencial', children: <input className={f} placeholder="Cidade/UF" value={prefs.city} onChange={set('city')} /> })}
         <div className="text-sm">
           <span className="mb-1 block font-medium text-slate-600">Modalidades que aceito</span>

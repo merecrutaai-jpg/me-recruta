@@ -419,6 +419,30 @@ export function prepareLocalSummary(before, after) {
 // piso R$ 6.000, parar em teste/verificação ou pergunta sem resposta no
 // kit/banco. Sem dados pessoais no texto (nada de e-mail): o prompt é
 // genérico.
+//
+// Escopo lusófono (08/12/2026): com a preferência "Buscar vagas fora do
+// Brasil (países de língua portuguesa)" ligada, museDailyPrompt(prefs)
+// devolve a variante com o escopo ("só remotas em países de língua
+// portuguesa (Portugal, ...)") e a regra de pretensão para vagas de fora —
+// sem valor fixo, alinhada por vaga (mercado + perfil + faixa da empresa),
+// com as faixas de Portugal 2026. O valor em reais do banco (R$ 15.000)
+// nunca é usado nas vagas de fora: está abaixo do mercado sénior português.
+export const LUSOFONO_COUNTRIES = ['Portugal', 'Angola', 'Moçambique', 'Cabo Verde', 'Guiné-Bissau', 'São Tomé e Príncipe', 'Timor-Leste']
+export function isLusofonoSearch(prefs) {
+  return !!prefs?.lusofonoSearch
+}
+export function lusofonoCountriesText() {
+  return LUSOFONO_COUNTRIES.join(', ').replace(/, ([^,]*)$/, ' e $1')
+}
+// Pretensão para vagas fora do Brasil (08/12/2026, decisão da usuária):
+// Portugal 2026, bruto anual, 14 pagamentos/ano (mensal = anual/14).
+const LUSOFONO_SALARY_RULE = 'Para vagas fora do Brasil (países de língua portuguesa): não use a pretensão em reais do banco (R$ 15.000 está abaixo do mercado sénior português). Use as faixas de Portugal 2026, bruto anual (mensal = anual/14): sénior em empresa local portuguesa €45–60 mil/ano; empresa internacional/remote-first €60–85 mil/ano; arquiteto/staff/principal €70–90 mil+/ano; PJ/B2B cerca de 20% acima da faixa de empregado. Se a vaga divulgar faixa, alinhe dentro dela (meio para cima, pelo perfil sénior/arquiteta); se não divulgar, use a faixa do tipo de empresa. Nunca aceite abaixo do piso do mercado sénior local.'
+export function museDailyPrompt(prefs) {
+  if (!isLusofonoSearch(prefs)) return MUSE_DAILY_PROMPT
+  return `${MUSE_DAILY_PROMPT
+    .replace('só remotas no Brasil', `só remotas em países de língua portuguesa (${lusofonoCountriesText()})`)
+    .replace('a pretensão salarial é R$ 15.000', 'a pretensão salarial no Brasil é R$ 15.000')} ${LUSOFONO_SALARY_RULE}`
+}
 export const MUSE_DAILY_PROMPT = `Use o Me Recruta (https://me-recruta.pages.dev/) com a minha conta para buscar vagas e enviar currículos hoje. Entre nas plataformas LinkedIn, Catho, Gupy, Indeed, Sólides e Glassdoor com os logins já salvos no navegador do celular e confira se estou logada em cada uma. Busque vagas novas nos meus cargos de foco das Configurações, só remotas no Brasil. Adicione as novas à fila, prepare a fila para gerar os kits e envie os currículos com a ajuda do Muse, marcando cada vaga como enviada só depois de confirmar o envio no site da plataforma. Repita isso todos os dias. Regras: nunca envie a vaga fictícia de teste; nunca invente dados ou competências — use só o currículo e o banco de respostas; o meu nível de inglês é básico a intermediário (nunca responda Avançado, C1 nem cite Duolingo); a pretensão salarial é R$ 15.000 e aceito acima de R$ 6.000; se a vaga pedir teste ou verificação, ou tiver pergunta sem resposta no kit ou no banco, pare a vaga e me avise qual é a pergunta.`
 
 // O prompt diário pode ser compartilhado? (Web Share API, 08/12/2026):
@@ -427,11 +451,11 @@ export const MUSE_DAILY_PROMPT = `Use o Me Recruta (https://me-recruta.pages.dev
 // parecido com o real (só para os checks); sem argumento, lê o navigator
 // global. Sem navegador (Node), devolve false — o botão nem aparece e a
 // cópia continua sendo o caminho.
-export function canSharePrompt(nav) {
+export function canSharePrompt(nav, text = MUSE_DAILY_PROMPT) {
   const n = nav || (typeof navigator !== 'undefined' ? navigator : null)
   if (!n || typeof n.share !== 'function') return false
   try {
-    return typeof n.canShare !== 'function' || n.canShare({ text: MUSE_DAILY_PROMPT })
+    return typeof n.canShare !== 'function' || n.canShare({ text })
   } catch { return false }
 }
 
