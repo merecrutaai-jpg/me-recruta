@@ -368,18 +368,36 @@ export const MUSE_SEARCH_PLATFORMS = [
 ]
 
 // Prompt diário do Modo Muse no celular (08/12/2026): texto pronto para a
-// usuária copiar e colar no chat com o Muse (ver MuseDailyPrompt.jsx). Não
-// há deep link nem esquema de abertura do app Muse no repo — o caminho é
-// copiar e colar. O prompt manda o Muse fazer a rodada do dia: entrar no
-// Me Recruta, logar nas 6 plataformas com as sessões do navegador do
-// celular, buscar vagas novas nos cargos de foco (só remoto, Brasil),
-// preparar a fila e enviar os currículos pelo Me Recruta, marcando como
-// enviado só após confirmação no site. As regras duras vão no texto:
-// nunca a vaga fictícia de teste, nunca inventar dados, inglês "básico a
-// intermediário", pretensão R$ 15.000 e piso R$ 6.000, parar em
-// teste/verificação ou pergunta sem resposta no kit/banco. Sem dados
-// pessoais no texto (nada de e-mail): o prompt é genérico.
-export const MUSE_DAILY_PROMPT = `Use o Me Recruta (me-recruta.pages.dev) com a minha conta para buscar vagas e enviar currículos hoje. Entre nas plataformas LinkedIn, Catho, Gupy, Indeed, Sólides e Glassdoor com os logins já salvos no navegador do celular e confira se estou logada em cada uma. Busque vagas novas nos meus cargos de foco das Configurações, só remotas no Brasil. Adicione as novas à fila, prepare a fila para gerar os kits e envie os currículos com a ajuda do Muse, marcando cada vaga como enviada só depois de confirmar o envio no site da plataforma. Repita isso todos os dias. Regras: nunca envie a vaga fictícia de teste; nunca invente dados ou competências — use só o currículo e o banco de respostas; o meu nível de inglês é básico a intermediário (nunca responda Avançado, C1 nem cite Duolingo); a pretensão salarial é R$ 15.000 e aceito acima de R$ 6.000; se a vaga pedir teste ou verificação, ou tiver pergunta sem resposta no kit ou no banco, pare a vaga e me avise qual é a pergunta.`
+// usuária mandar para o Muse (ver MuseDailyPrompt.jsx). O caminho principal
+// é a Web Share API (navigator.share): o app Muse é um destino de
+// compartilhamento no Android e deixa o texto no composer pronto para
+// enviar — nada é enviado sozinho. Não há deep link nem esquema de abertura
+// do app Muse no repo e nenhum foi inventado; onde não há compartilhamento,
+// o caminho continua sendo copiar o prompt e colar no chat. O prompt manda
+// o Muse fazer a rodada do dia: entrar no Me Recruta, logar nas 6
+// plataformas com as sessões do navegador do celular, buscar vagas novas
+// nos cargos de foco (só remoto, Brasil), preparar a fila e enviar os
+// currículos pelo Me Recruta, marcando como enviado só após confirmação no
+// site. As regras duras vão no texto: nunca a vaga fictícia de teste, nunca
+// inventar dados, inglês "básico a intermediário", pretensão R$ 15.000 e
+// piso R$ 6.000, parar em teste/verificação ou pergunta sem resposta no
+// kit/banco. Sem dados pessoais no texto (nada de e-mail): o prompt é
+// genérico.
+export const MUSE_DAILY_PROMPT = `Use o Me Recruta (https://me-recruta.pages.dev/) com a minha conta para buscar vagas e enviar currículos hoje. Entre nas plataformas LinkedIn, Catho, Gupy, Indeed, Sólides e Glassdoor com os logins já salvos no navegador do celular e confira se estou logada em cada uma. Busque vagas novas nos meus cargos de foco das Configurações, só remotas no Brasil. Adicione as novas à fila, prepare a fila para gerar os kits e envie os currículos com a ajuda do Muse, marcando cada vaga como enviada só depois de confirmar o envio no site da plataforma. Repita isso todos os dias. Regras: nunca envie a vaga fictícia de teste; nunca invente dados ou competências — use só o currículo e o banco de respostas; o meu nível de inglês é básico a intermediário (nunca responda Avançado, C1 nem cite Duolingo); a pretensão salarial é R$ 15.000 e aceito acima de R$ 6.000; se a vaga pedir teste ou verificação, ou tiver pergunta sem resposta no kit ou no banco, pare a vaga e me avise qual é a pergunta.`
+
+// O prompt diário pode ser compartilhado? (Web Share API, 08/12/2026):
+// o navegador precisa ter navigator.share; quando existe canShare, ele
+// precisa aceitar o texto. Puro e testável em Node: recebe um navegador
+// parecido com o real (só para os checks); sem argumento, lê o navigator
+// global. Sem navegador (Node), devolve false — o botão nem aparece e a
+// cópia continua sendo o caminho.
+export function canSharePrompt(nav) {
+  const n = nav || (typeof navigator !== 'undefined' ? navigator : null)
+  if (!n || typeof n.share !== 'function') return false
+  try {
+    return typeof n.canShare !== 'function' || n.canShare({ text: MUSE_DAILY_PROMPT })
+  } catch { return false }
+}
 
 // Confirmação do Muse registrada no sistema (07/12/2026): quando o Muse
 // conclui o envio no site da plataforma e retorna a vaga como enviada, o
