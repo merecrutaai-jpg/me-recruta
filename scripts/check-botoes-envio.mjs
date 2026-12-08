@@ -21,7 +21,7 @@ check('lucide-react no lockfile', /"node_modules\/lucide-react"/.test(file('pack
 const aq = file('src/ApplyQueue.jsx')
 const mk = file('src/Market.jsx')
 const app = file('src/App.jsx')
-check('ApplyQueue importa Play, Pause, Square, RotateCcw, FileText e Send', /import \{ Play, Pause, Square, RotateCcw, FileText, Send \} from 'lucide-react'/.test(aq))
+check('ApplyQueue importa Play, Pause, Square, RotateCcw, FileText, Send e Plus', /import \{ Play, Pause, Square, RotateCcw, FileText, Send, Plus \} from 'lucide-react'/.test(aq))
 check('Market importa Play e Plus', /import \{ Play, Plus \} from 'lucide-react'/.test(mk))
 check('App importa Play e Pause', /import \{ Play, Pause \} from 'lucide-react'/.test(app))
 

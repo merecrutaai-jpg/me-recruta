@@ -12,11 +12,14 @@
 //
 // Negativos incluídos: sem item enviável não há rodada; motivo de parada
 // desconhecido não toca no item; item sem status enviável não entra na
-// rodada; com extensão instalada o botão do modo não aparece.
+// rodada; com extensão instalada o botão do modo não aparece; sem cargo de
+// foco não há busca; sem extensão não há busca da Catho; item sem
+// confirmação do Muse não vira 'enviada'.
 import { readFileSync, existsSync } from 'node:fs'
 import {
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound,
   museRoundProgress, nextMuseItem, advanceMuseRound, stopMuseRound, museStopItem,
+  MUSE_SEARCH_KEY, museSearchTerms, confirmMuseSent, confirmOutcome,
 } from '../src/queue.js'
 import { AUTO_PLATFORMS } from '../src/autoApply.js'
 
@@ -29,6 +32,7 @@ const file = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf-8')
 
 const aq = file('src/ApplyQueue.jsx')
 const queueJs = file('src/queue.js')
+const marketJs = file('src/market.js')
 
 // 1. Botão "Enviar com a ajuda do Muse" (sem extensão, no lugar do botão desabilitado).
 check('botão: "Enviar com a ajuda do Muse" presente', /Enviar com a ajuda do Muse/.test(aq))
@@ -116,6 +120,42 @@ const itemSemResp = museStopItem({ id: 'a', status: 'fila' }, 'sem-resposta')
 check('funcional: parada por pergunta sem resposta marca o item voce', itemSemResp.status === 'voce' && itemSemResp.note === MUSE_STOP_REASONS['sem-resposta'].message, JSON.stringify(itemSemResp))
 check('funcional: motivo desconhecido não toca no item (negativo)', museStopItem({ id: 'a', status: 'fila' }, 'nada')?.status === 'fila' && museStopItem(null, 'login') === null)
 check('funcional: parar rodada nula devolve null', stopMuseRound(null, 'login') === null && advanceMuseRound(null, q) === null)
+
+// 10. Busca de novas vagas no modo (só Gupy, sem extensão, sob demanda).
+check('busca: museSearchTerms devolve os cargos de foco, sem repetir', JSON.stringify(museSearchTerms({ roles: 'Engenheira de Software, Arquiteto de Soluções, Engenheira de Software' })) === JSON.stringify(['Engenheira de Software', 'Arquiteto de Soluções']), JSON.stringify(museSearchTerms({ roles: 'Engenheira de Software, Arquiteto de Soluções' })))
+check('busca: sem cargo de foco não há busca (negativo)', museSearchTerms({}).length === 0 && museSearchTerms({ roles: '' }).length === 0 && museSearchTerms({ roles: '  ,  ' }).length === 0)
+check('busca: mais de 12 cargos vira 12', museSearchTerms({ roles: Array.from({ length: 15 }, (_, i) => `Cargo ${i + 1}`).join(',') }).length === 12)
+check('busca: chave MUSE_SEARCH_KEY exportada em queue.js', MUSE_SEARCH_KEY === 'er.museSearch')
+check('busca: ApplyQueue usa useStored com a chave da busca', /useStored\(MUSE_SEARCH_KEY, \{ jobs: \[\], at: null, terms: \[\] \}\)/.test(aq))
+check('busca: seção "Buscar novas vagas com a ajuda do Muse" só sem extensão', /\{!ext\.installed && \(\n\s*<div className="rounded-xl border border-slate-200 bg-slate-50 p-4">\n\s*<h3 className="text-sm font-medium">Buscar novas vagas com a ajuda do Muse<\/h3>/.test(aq))
+check('busca: botão "Buscar novas vagas" chama searchMuseJobs', /onClick=\{searchMuseJobs\}/.test(aq) && /\{museSearchBusy \? 'Buscando…' : 'Buscar novas vagas'\}/.test(aq))
+check('busca: sem busca automática ao abrir (negativo)', (aq.match(/searchMuseJobs/g) || []).length === 2 && !/useEffect\([^)]*searchMuseJobs/.test(aq))
+check('busca: busca usa os termos do museSearchTerms', /const terms = museSearchTerms\(prefs\)/.test(aq))
+check('busca: fetchGupyResults usa POST /api/market com mode gupy', /export async function fetchGupyResults\(terms, modes\)/.test(marketJs) && /fetch\('\/api\/market', \{/.test(marketJs) && /method: 'POST'/.test(marketJs) && /mode: 'gupy'/.test(marketJs))
+check('busca: fetchGupyResults mapeia sem_termos e login_necessario', /sem_termos: 'Nenhum cargo com termo de busca válido para consultar a Gupy\.'/.test(marketJs) && /login_necessario: 'Sua sessão expirou\. Saia e entre de novo\.'/.test(marketJs))
+check('busca: collectMuseJobs junta os recent de summarize, sem repetir URL, cap 24', /export function collectMuseJobs\(results, modes\)/.test(marketJs) && /summarize\(raw, raw\.term, modes\)/.test(marketJs) && /seen\.has\(j\.url\)/.test(marketJs) && /slice\(0, 24\)/.test(marketJs))
+check('busca: fontes consultadas — Gupy via servidor, Catho não consultada', /Fontes consultadas: Gupy \(via servidor\) · Catho não consultada/.test(aq))
+check('busca: linha de progresso Busca → fila → kit → envio', /Busca → fila → kit → envio:/.test(aq) && /enviáveis com o Muse/.test(aq))
+check('busca: adicionar usa queueItem + dedupeKey (como o Mercado)', /const addMuseJob[\s\S]*?queueItem\(\{ \.\.\.j, title: j\.name/.test(aq) && /dedupeKey\(x\) === dedupeKey\(it\)/.test(aq))
+check('busca: lista com "Adicionar à fila" e "na fila"', /Adicionar à fila<\/button>/.test(aq) && /na fila<\/span>/.test(aq))
+check('busca: lembrete de Preparar fila para o kit', /Depois de adicionar, toque em “Preparar fila” para gerar o kit/.test(aq))
+
+// 11. Painel da rodada: o Muse faz navegação, preenchimento e confirmação.
+check('painel: passos do Muse — navegar → preencher → anexar → enviar → confirmar', /Passos do Muse: navegar → preencher com o kit → anexar o PDF → enviar no site → confirmar aqui\./.test(aq))
+check('painel: Muse confirma aqui, usuária só é chamada se parar', /O Muse abre a vaga, preenche com o kit, anexa o PDF, envia e confirma aqui\. Você só é chamada se a rodada parar\./.test(aq))
+check('painel: frase antiga some (negativo)', !/De volta aqui, toque em “Marquei como enviada”/.test(aq))
+check('painel: botão de confirmação chama confirmMuse', /onClick=\{\(\) => confirmMuse\(museCurrent\)\}/.test(aq))
+
+// 12. Confirmação do Muse registrada no sistema (origem 'muse').
+const museSent = confirmMuseSent({ id: 'a', status: 'fila', failure: { code: 'login', message: 'x' } }, 'o site confirmou: candidatura enviada')
+check('confirmação Muse: vira enviada com origem muse, data e evidência', museSent.status === 'enviada' && museSent.confirmedMode === 'muse' && !!museSent.confirmedAt && museSent.note === 'Enviado pelo Muse — o site confirmou: candidatura enviada' && museSent.failure === undefined, JSON.stringify(museSent))
+check('confirmação Muse: sem evidência, nota padrão', confirmMuseSent({ id: 'a', status: 'fila' }).note === 'Enviado pelo Muse.')
+check('confirmação Muse: null devolve null (negativo)', confirmMuseSent(null) === null)
+check('confirmação Muse: rodada avança com o item confirmado pelo Muse', (() => { const r = startMuseRound(q); const qm = q.map((x) => (x.id === 'a' ? confirmMuseSent(x, 'ok') : x)); const adv = advanceMuseRound(r, qm); return adv.currentId === 'b' && adv.sentIds.join(',') === 'a' && adv.status === 'ativa' })())
+check('confirmação Muse: manual continua com origem manual', confirmOutcome({ id: 'a', status: 'fila' }, 'enviada').confirmedMode === 'manual')
+check('confirmação Muse: botão do painel usa confirmMuse, lista usa confirmManual', /onClick=\{\(\) => confirmMuse\(museCurrent\)\}/.test(aq) && /onClick=\{\(\) => confirmManual\(q, 'enviada'\)\}/.test(aq))
+check('confirmação Muse: renderização distingue muse', /q\.confirmedMode === 'muse' \? ' \(com a ajuda do Muse\)'/.test(aq))
+check('confirmação Muse: item em fila sem confirmação não vira enviada (negativo)', q.find((x) => x.id === 'a').status === 'fila')
 
 check('arquivo do check existe', existsSync(new URL('../scripts/check-modo-muse.mjs', import.meta.url)))
 

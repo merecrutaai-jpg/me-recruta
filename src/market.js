@@ -1,3 +1,4 @@
+import { supabase } from './supabase'
 import { detectModes, modeFit, gupyMode, allModes } from './workModes'
 
 // Transforma os dados coletados pela extensão (Gupy JSON + HTML da Catho) em números por cargo.
@@ -128,6 +129,45 @@ export function summarize(raw, cargo, modes) {
     errors: [raw.gupy?.error && `Gupy: ${raw.gupy.error}`, raw.catho?.error && `Catho: ${raw.catho.error}`].filter(Boolean),
     cathoUrl: raw.catho?.url || raw.cathoByMode?.[0]?.url || '',
   }
+}
+
+// Busca de novas vagas no Modo Muse (07/12/2026): o servidor busca só a
+// Gupy (a Catho bloqueia o datacenter) — o formato devolvido é o mesmo da
+// extensão, então summarize é reaproveitado sem mudanças. Não há busca
+// automática ao abrir o app nem cron: só no botão do modo.
+const MUSE_MARKET_ERR = {
+  sem_termos: 'Nenhum cargo com termo de busca válido para consultar a Gupy.',
+  login_necessario: 'Sua sessão expirou. Saia e entre de novo.',
+}
+export async function fetchGupyResults(terms, modes) {
+  const { data } = await supabase.auth.getSession()
+  const res = await fetch('/api/market', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session?.access_token || ''}` },
+    body: JSON.stringify({ mode: 'gupy', terms, modes }),
+  })
+  const out = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(MUSE_MARKET_ERR[out.error] || out.message || 'Falha na busca.')
+  if (!Array.isArray(out.results)) throw new Error('O servidor não devolveu as vagas.')
+  return out.results
+}
+
+// Junta as vagas recentes de cada termo (via summarize, com o próprio termo
+// como cargo), sem repetir URL, com o termo de cada vaga. Cap 24.
+export function collectMuseJobs(results, modes) {
+  const seen = new Set()
+  const jobs = []
+  for (const raw of results || []) {
+    if (!raw || typeof raw !== 'object') continue
+    const s = summarize(raw, raw.term, modes)
+    for (const j of s.recent || []) {
+      if (!j?.url || seen.has(j.url)) continue
+      seen.add(j.url)
+      jobs.push({ ...j, term: raw.term })
+    }
+    if (jobs.length >= 24) break
+  }
+  return jobs.slice(0, 24)
 }
 
 // Chances: estimativa simples e transparente — 70% aderência + 30% volume de vagas abertas.

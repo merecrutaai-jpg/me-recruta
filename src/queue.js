@@ -342,3 +342,26 @@ export function museStopItem(item, reason) {
   if (!r) return item
   return { ...item, status: 'nao-enviada', note: '', failure: { code: r.code, message: r.message } }
 }
+
+// Busca de novas vagas no Modo Muse (07/12/2026): os termos são os cargos
+// de foco (prefs.roles, separados por vírgula, ponto-e-vírgula, barra ou
+// pipe), até 12 — o mesmo teto da busca da Gupy no servidor. Sem cargo de
+// foco, não há busca (a seção do modo explica o porquê).
+export const MUSE_SEARCH_KEY = 'er.museSearch'
+export function museSearchTerms(prefs) {
+  const roles = String(prefs?.roles || '').split(/[,;/|]/).map((s) => s.trim()).filter(Boolean)
+  return [...new Set(roles)].slice(0, 12)
+}
+
+// Confirmação do Muse registrada no sistema (07/12/2026): quando o Muse
+// conclui o envio no site da plataforma e retorna a vaga como enviada, o
+// item vira 'enviada' com a origem 'muse' — distinta da confirmação manual
+// ('manual') e da automática da extensão ('extension') —, a data e a
+// evidência do site na nota. A rodada avança pela reconciliação existente
+// (advanceMuseRound já conta 'enviada'). Sem item, devolve null.
+export function confirmMuseSent(item, evidence = '') {
+  if (!item) return null
+  const now = new Date().toISOString()
+  const ev = String(evidence || '').trim()
+  return { ...item, status: 'enviada', confirmedAt: now, confirmedMode: 'muse', note: ev ? `Enviado pelo Muse — ${ev}` : 'Enviado pelo Muse.', failure: undefined }
+}
