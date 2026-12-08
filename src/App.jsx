@@ -635,12 +635,14 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills, ba
               {AUTO_PLATFORMS.map((p) => { const c = a.platforms[p.id] || { on: false, limit: p.limit }; return (
                 <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                   <span className="font-medium">{p.name}{p.note && <span className="ml-1 text-xs font-normal text-slate-400">({p.note})</span>}</span>
-                  {p.ready ? (
-                    <span className="flex items-center gap-3">
-                      <label className="flex items-center gap-1 text-xs">até <input type="number" min="0" max="50" value={c.limit} onChange={(e) => plat(p.id, { limit: Math.max(0, Math.min(50, Number(e.target.value) || 0)) })} className="w-14 rounded border border-slate-300 px-1.5 py-0.5" /> por dia</label>
+                  <span className="flex items-center gap-3">
+                    <label className="flex items-center gap-1 text-xs">até <input type="number" min="0" max="50" value={c.limit} onChange={(e) => plat(p.id, { limit: Math.max(0, Math.min(50, Number(e.target.value) || 0)) })} className="w-14 rounded border border-slate-300 px-1.5 py-0.5" /> por dia</label>
+                    {p.ready ? (
                       <button type="button" onClick={() => plat(p.id, { on: !c.on })} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${c.on && a.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{c.on ? (a.enabled ? <><Pause className="h-3 w-3" aria-hidden="true" />Ligado · pausar</> : 'Ligado (geral desligado)') : <><Play className="h-3 w-3" aria-hidden="true" />Pausado · retomar</>}</button>
-                    </span>
-                  ) : <span className="text-xs text-slate-400">em breve</span>}
+                    ) : (
+                      <span className="text-xs text-slate-400">só manual — sem envio automático</span>
+                    )}
+                  </span>
                 </li>) })}
             </ul>
             <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" className="h-3.5 w-3.5 accent-slate-900" checked={prefs.confirmFirst !== false} onChange={(e) => setPrefs((p) => ({ ...p, confirmFirst: e.target.checked }))} />Pedir minha confirmação nas 3 primeiras candidaturas</label>
