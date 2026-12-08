@@ -13,7 +13,7 @@ import MuseProfile from './MuseProfile'
 import MuseDailyPrompt from './MuseDailyPrompt'
 import { importJob, prepareQueue, getKit, getServerUsage } from './kitApi'
 import { fetchGupyResults, collectMuseJobs } from './market'
-import { searchLinks } from './Search'
+import { searchLinks } from './searchLinks'
 import { matchScore } from '../lib/kit.js'
 import { PIPO } from './mascote'
 import {
@@ -497,7 +497,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const openMuseSearch = (platformId) => {
     const terms = museSearchTerms(prefs)
     if (!terms.length) { setMuseSearchErr('Nenhum cargo de foco em Configurações para buscar vagas.'); return }
-    const link = searchLinks(terms[0], { city: prefs.city || '', mode: prefs.remote === 'sim' ? 'remoto' : 'qualquer', easyApply: false }).find((l) => l.id === platformId)
+    const link = searchLinks(terms[0], { city: prefs.city || '', mode: prefs.remote === 'sim' ? 'remoto' : 'qualquer', easyApply: false, lusofono: !!prefs.lusofonoSearch }).find((l) => l.id === platformId)
     if (!link) return
     // A marca "buscada às" é registrada aqui (mesmo helper da aba de busca):
     // abrir a busca já conta como buscada, mesmo que nenhuma vaga entre na fila.
@@ -657,6 +657,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
           <h3 className="text-sm font-medium">Buscar novas vagas com a ajuda do Muse</h3>
           <p className="mt-1 text-xs text-slate-500">O Muse busca vagas novas nas 6 plataformas pelos seus cargos de foco: a Gupy, direto pelo servidor; as outras, abrindo a busca no site, com o seu login. Você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
           <p className="mt-1 text-xs text-slate-500">Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides e Glassdoor pelo navegador (abre a busca no site, com o seu login).</p>
+          {!!prefs.lusofonoSearch && <p className="mt-1 text-xs text-slate-500">Escopo lusófono ligado (Configurações): LinkedIn, Indeed e Glassdoor miram Portugal (prioritário) e os demais países de língua portuguesa, só remoto; Gupy, Catho e Sólides são plataformas brasileiras e continuam buscando só no Brasil.</p>}
           <ul className="mt-3 space-y-1">
             {MUSE_SEARCH_PLATFORMS.map((p) => {
               const name = PLATFORMS.find((x) => x.id === p.id)?.name || p.id
@@ -709,7 +710,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
             </ul>
           )}
         </div>
-        <MuseDailyPrompt />
+        <MuseDailyPrompt prefs={prefs} />
         <MuseProfile museProfile={museProfile} setMuseProfile={setMuseProfile} prefs={prefs} />
         </>
       )}

@@ -1,31 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getLocal, setLocal, pushRemote } from './supabase'
 import { MUSE_SEARCH_KEY, markMuseSearchOpened } from './queue'
-
-const enc = encodeURIComponent
-const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-
-// Links de busca por plataforma (formatos conferidos no navegador em 01/12/2026).
-// Localidade/modalidade só são aplicadas onde o site aceita pela URL; nos demais, filtre na própria página.
-// Glassdoor: /Job/<cargo-slug>-jobs-SRCH_KO0,<tamanho-do-slug>.htm (formato público do site).
-export function searchLinks(term, f) {
-  const loc = f.city || ''
-  const li = new URLSearchParams({ keywords: term })
-  if (loc && f.mode !== 'remoto') li.set('location', loc)
-  if (f.mode === 'remoto') { li.set('f_WT', '2'); li.set('location', 'Brasil') }
-  if (f.mode === 'hibrido') li.set('f_WT', '3')
-  if (f.mode === 'presencial') li.set('f_WT', '1')
-  if (f.easyApply) li.set('f_AL', 'true')
-  const gd = slug(term)
-  return [
-    { id: 'linkedin', name: 'LinkedIn', url: `https://www.linkedin.com/jobs/search/?${li}` },
-    { id: 'catho', name: 'Catho', url: `https://www.catho.com.br/vagas/?q=${enc(term)}` },
-    { id: 'gupy', name: 'Gupy', url: `https://portal.gupy.io/job-search/term=${enc(term)}` },
-    { id: 'indeed', name: 'Indeed', url: `https://br.indeed.com/jobs?q=${enc(term)}&l=${enc(f.mode === 'remoto' ? 'Remoto' : loc)}` },
-    { id: 'solides', name: 'Sólides', url: `https://vagas.solides.com.br/vagas/todos/${slug(term)}` },
-    { id: 'glassdoor', name: 'Glassdoor', url: `https://www.glassdoor.com.br/Job/${gd}-jobs-SRCH_KO0,${gd.length}.htm` },
-  ]
-}
+import { searchLinks } from './searchLinks'
 
 function rolesPrompt(resume) {
   return `Analise o currículo abaixo e identifique os 2 ou 3 cargos/áreas com MAIOR aderência para esta pessoa no mercado brasileiro.
@@ -39,7 +15,7 @@ Responda APENAS com JSON:
 {"cargos":[{"cargo":"","senioridade":"","aderencia":0,"motivo":"","termos":[""]}]}`
 }
 
-export default function Search({ resume, filters, setFilters, roles, setRoles }) {
+export default function Search({ resume, filters, setFilters, roles, setRoles, prefs }) {
   const [sample, setSample] = useState(undefined)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -149,12 +125,13 @@ export default function Search({ resume, filters, setFilters, roles, setRoles })
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="mb-3 text-sm text-slate-500">
             Buscas por {shown.terms.length} termo(s). Localidade e modalidade são aplicadas no LinkedIn e Indeed; salário mínimo e os demais filtros, ajuste na página de cada site.
+            {!!prefs?.lusofonoSearch && ' Escopo lusófono ligado: LinkedIn, Indeed e Glassdoor miram Portugal (prioritário); Gupy, Catho e Sólides continuam só no Brasil.'}
           </p>
           <div className="space-y-3">
             {shown.terms.map((t) => (
               <div key={t} className="flex flex-wrap items-center gap-2">
                 <span className="w-44 shrink-0 text-sm font-medium">{t}</span>
-                {searchLinks(t, shown).map((l) => (
+                {searchLinks(t, { ...shown, lusofono: !!prefs?.lusofonoSearch }).map((l) => (
                   <a key={l.id} href={l.url} target="_blank" rel="noreferrer" onClick={() => recordSearchOpened(l.id)}
                     className="rounded-full border border-slate-200 px-3 py-1 text-xs hover:border-slate-900">{l.name}</a>
                 ))}

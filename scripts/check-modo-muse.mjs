@@ -159,11 +159,13 @@ check('confirmação Muse: item em fila sem confirmação não vira enviada (neg
 
 // 13. Busca nas 6 plataformas no modo (Gupy via servidor; demais pelo navegador).
 const searchJs = file('src/Search.jsx')
+const searchLinksJs = file('src/searchLinks.js')
 check('busca 6: MUSE_SEARCH_PLATFORMS tem as 6, só Gupy via servidor', MUSE_SEARCH_PLATFORMS.map((p) => p.id).join(',') === 'gupy,catho,linkedin,indeed,solides,glassdoor' && MUSE_SEARCH_PLATFORMS.filter((p) => p.via === 'servidor').map((p) => p.id).join(',') === 'gupy' && MUSE_SEARCH_PLATFORMS.filter((p) => p.via === 'navegador').length === 5, JSON.stringify(MUSE_SEARCH_PLATFORMS))
-check('busca 6: searchLinks inclui Glassdoor com formato SRCH_KO0', /id: 'glassdoor', name: 'Glassdoor', url: `https:\/\/www\.glassdoor\.com\.br\/Job\/\$\{gd\}-jobs-SRCH_KO0,\$\{gd\.length\}\.htm`/.test(searchJs))
+check('busca 6: searchLinks inclui Glassdoor BR com formato SRCH_KO0', /`https:\/\/www\.glassdoor\.com\.br\/Job\/\$\{gd\}-jobs-SRCH_KO0,\$\{gd\.length\}\.htm`/.test(searchLinksJs))
+check('busca 6: Search importa searchLinks do módulo puro', /import \{ searchLinks \} from '\.\/searchLinks'/.test(searchJs))
 check('busca 6: seção lista as 6 plataformas com o modo de busca', /MUSE_SEARCH_PLATFORMS\.map\(\(p\) => \{/.test(aq) && /p\.via === 'servidor' \? 'via servidor' : 'pelo navegador — precisa do login'/.test(aq))
 check('busca 6: "Abrir busca" chama openMuseSearch por plataforma', /onClick=\{\(\) => openMuseSearch\(p\.id\)\}/.test(aq) && /Abrir busca\s*<\/button>/.test(aq))
-check('busca 6: openMuseSearch usa o cargo principal e os construtores existentes', /const link = searchLinks\(terms\[0\], \{ city: prefs\.city \|\| '', mode: prefs\.remote === 'sim' \? 'remoto' : 'qualquer', easyApply: false \}\)\.find\(\(l\) => l\.id === platformId\)/.test(aq) && /window\.open\(link\.url, '_blank', 'noopener,noreferrer'\)/.test(aq))
+check('busca 6: openMuseSearch usa o cargo principal e os construtores existentes', /const link = searchLinks\(terms\[0\], \{ city: prefs\.city \|\| '', mode: prefs\.remote === 'sim' \? 'remoto' : 'qualquer', easyApply: false(, lusofono: !!prefs\.lusofonoSearch)? \}\)\.find\(\(l\) => l\.id === platformId\)/.test(aq) && /window\.open\(link\.url, '_blank', 'noopener,noreferrer'\)/.test(aq))
 check('busca 6: sem cargo de foco não há busca pelo navegador (negativo)', /const openMuseSearch = \(platformId\) => \{[\s\S]*?if \(!terms\.length\) \{ setMuseSearchErr\('Nenhum cargo de foco em Configurações para buscar vagas\.'\)/.test(aq))
 check('busca 6: busca pelo navegador registra o status por plataforma', /setMuseSearch\(\(s\) => markMuseSearchOpened\(s, platformId\)\)/.test(aq) && /markMuseSearchOpened\(search, platformId/.test(queueJs) && /\[platformId\]: \{ searchedAt: at, found: null \}/.test(queueJs))
 check('busca 6: busca da Gupy registra encontradas por plataforma', /gupy: \{ searchedAt: now, found: jobs\.length \}/.test(aq))
