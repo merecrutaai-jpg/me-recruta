@@ -44,3 +44,29 @@ export const confirmServer = (jobId, outcome, note, extra) =>
   call(`/api/queue/${encodeURIComponent(jobId)}/confirm`, { method: 'POST', body: { outcome, note, ...(extra || {}) } })
 
 export const getServerUsage = () => call('/api/usage')
+
+// Envio de e-mail com currículo (Fase 1): busca por CNPJ, rascunho com IA,
+// envio com PDF em anexo e lista de enviados. O opt-out é público (a página
+// de remoção não precisa de login), por isso vai direto no fetch.
+export const lookupCompany = (cnpj) => call(`/api/company?cnpj=${encodeURIComponent(cnpj)}`)
+
+export const draftEmail = ({ company, resume, prefs }) =>
+  call('/api/email/draft', { method: 'POST', body: { company, resume, prefs } })
+
+export const sendEmail = (payload) =>
+  call('/api/email/send', { method: 'POST', body: payload })
+
+export const listEmailSends = () => call('/api/email/sends')
+
+export const optoutEmail = async ({ email, userId }) => {
+  try {
+    const res = await fetch('/api/email/optout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, user_id: userId }),
+    })
+    return { ok: res.ok, html: await res.text().catch(() => '') }
+  } catch {
+    return { ok: false, error: 'sem_rede' }
+  }
+}
