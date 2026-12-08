@@ -45,6 +45,13 @@ export const confirmServer = (jobId, outcome, note, extra) =>
 
 export const getServerUsage = () => call('/api/usage')
 
+// Currículos por vaga de foco (08/12/2026): lista os existentes e gera o
+// currículo de um cargo de foco (kit da Fase 1, sem entrar na fila).
+export const listFocus = () => call('/api/focus')
+
+export const generateFocus = ({ role, resume, prefs, answerBank }) =>
+  call('/api/focus', { method: 'POST', body: { role, resume, prefs, answerBank } })
+
 // Envio de e-mail com currículo (Fase 1): busca por CNPJ, rascunho com IA,
 // envio com PDF em anexo e lista de enviados. O opt-out é público (a página
 // de remoção não precisa de login), por isso vai direto no fetch.
