@@ -7,6 +7,7 @@ import Search from './Search'
 import Market from './Market'
 import ReconcileWatcher from './ReconcilePanel'
 import ApplyQueue from './ApplyQueue'
+import EmailSend from './EmailSend'
 import ProfileAudit from './ProfileAudit'
 import PlatformDetail from './PlatformDetail'
 import { prefillFromResume } from './resumeParse'
@@ -19,10 +20,11 @@ import { cleanText, formatSavedAt } from './text'
 import { facts as answerFacts, qkey } from './AnswerPanel'
 import { exclusionList, excludedBy } from './exclusions'
 import { MODES, acceptedModes } from './workModes'
+import { CNAE_AREAS } from './cnaeAreas'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
 import { getServerQueue, confirmServer, getServerUsage } from './kitApi'
 
-const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base']
+const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base', 'Enviar por e-mail']
 
 export default function App({ user, onSignOut }) {
   const [tab, setTab] = useState('Painel')
@@ -159,6 +161,7 @@ export default function App({ user, onSignOut }) {
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
         {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} onEditBankAnswer={(label) => { setBankEdit(label); setTab('Configurações') }} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
         {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}
+        {tab === 'Enviar por e-mail' && <EmailSend resume={resume} prefs={prefs} />}
       </main>
     </div>
   )
@@ -558,6 +561,23 @@ function Prefs({ prefs, setPrefs, user, onSignOut, resume, skills, setSkills, ba
             {['Currículo em anexo', 'LinkedIn', 'Site pessoal'].map((o) => <option key={o}>{o}</option>)}
           </select>) })}
         <RoleChips prefs={prefs} setPrefs={setPrefs} />
+        <div className="text-sm md:col-span-2">
+          <span className="mb-1 block font-medium text-slate-600">Áreas de interesse (para o envio por e-mail e o futuro diretório de empresas)</span>
+          <div className="flex flex-wrap gap-2">
+            {CNAE_AREAS.map((a) => {
+              const sel = Array.isArray(prefs.cnaeAreas) ? prefs.cnaeAreas : []
+              const on = sel.includes(a.id)
+              return (
+                <button key={a.id} type="button" aria-pressed={on} title={`CNAEs: ${a.cnaes.join(', ')}`}
+                  onClick={() => setPrefs((p) => ({ ...p, cnaeAreas: on ? sel.filter((x) => x !== a.id) : [...sel, a.id] }))}
+                  className={`rounded-full border px-3 py-1 ${on ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-600'}`}>
+                  {a.label}
+                </button>
+              )
+            })}
+          </div>
+          <span className="mt-1 block text-xs text-slate-400">O rascunho do e-mail usa a área da empresa (pelo CNAE dela). Na próxima fase, o diretório de empresas filtra por essas áreas, pelo porte e pelo selo Great Place to Work.</span>
+        </div>
         {L({ label: 'Perfil do LinkedIn', wide: true, children: <input className={f} placeholder="https://www.linkedin.com/in/seu-nome" value={prefs.linkedinUrl || ''} onChange={set('linkedinUrl')} /> })}
         {L({ label: 'Onde ficam as vagas', children: (
           <select className={f} value={prefs.jobRegion || 'brasil'} onChange={set('jobRegion')}>
