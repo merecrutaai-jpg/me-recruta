@@ -28,6 +28,7 @@ import {
   MUSE_SEARCH_KEY, MUSE_SEARCH_PLATFORMS, museSearchTerms, confirmMuseSent,
   MUSE_PROFILE_KEY,
 } from './queue'
+import { buildServerSentKit, buildLocalSentKit, isValidSentKitRef, attachSentKit, attachSentKitToApp, sentKitLabel, pickSentKitSource } from './sentKit'
 
 // Fila de candidatura automática. A extensão abre cada vaga em segundo plano, confere empresa e
 // modalidade, clica em "Quero me candidatar", recusa ofertas pagas e para em questionário/login.
@@ -78,6 +79,9 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [kitLoading, setKitLoading] = useState(false)
   const [kitError, setKitError] = useState('')
   const [kitDownloadNote, setKitDownloadNote] = useState('')
+  // Currículo enviado anexado (12/2026): mensagem de falha ao abrir o PDF
+  // enviado, por item (id + texto) — sem ela, a falha sumiria em silêncio.
+  const [sentKitMsg, setSentKitMsg] = useState({ id: '', text: '' })
   // Modo Muse (celular sem extensão): rodada guiada persistida como o resto
   // da fila (localStorage + user_state). O Muse abre cada vaga no navegador,
   // preenche com o kit, anexa o PDF e confirma; a rodada para com motivo em
@@ -131,6 +135,58 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     downloadDataUrl(f)
     return { adapted: false, name: f.name }
   }
+  // Currículo enviado anexado (12/2026): resolve a referência do kit que
+  // foi enviado, para guardar no item e no registro em Candidaturas. O
+  // servidor não devolve kit.id/contentHash no "Preparar fila" — o ponto
+  // de resolução é getKit(queueId). Nunca lança exceção e nunca demora
+  // mais que timeoutMs: falha ou timeout resolve para o PDF local (ou
+  // null), e quem chama confirma normalmente, sem anexo.
+  const resolveSentKitRef = async (q, { timeoutMs = 4000 } = {}) => {
+    try {
+      if (isValidSentKitRef(q?.sentKit)) return q.sentKit
+      if (q?.queueId) {
+        const r = await Promise.race([
+          getKit(q.queueId),
+          new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+        ])
+        if (r?.ok && r.kit) {
+          const ref = buildServerSentKit({ jobId: q.queueId, kitId: r.kit.id, contentHash: r.kit.content_hash })
+          if (ref) return ref
+        }
+      }
+      return buildLocalSentKit({ adapted: !!(q?.cvHighlights?.length || q?.cvAt) })
+    } catch { return null }
+  }
+  // Abre o PDF exato que foi enviado (só leitura: não muda status nem
+  // marca kit). Servidor: pdf_url guardado, ou PDF regenerado a partir da
+  // descrição do kit. Sem servidor: PDF do navegador (adaptado com a
+  // extensão, base sem ela). Falha mostra mensagem no item, sem crash.
+  const viewSentKit = async (q) => {
+    setSentKitMsg({ id: '', text: '' })
+    const ref = q?.sentKit
+    if (!ref) return
+    try {
+      if (ref.source === 'server') {
+        const r = await getKit(ref.jobId)
+        const source = pickSentKitSource({ ref, kitData: r?.ok ? r : null, extInstalled: !!ext.installed })
+        if (source === 'server-pdf') { window.open(r.pdf_url, '_blank', 'noopener,noreferrer'); return }
+        if (source === 'server-regen') {
+          const { jobPdf } = await import('./cvPdf')
+          downloadDataUrl(jobPdf(resume, r.job.description || '', r.job.title || q.title))
+          return
+        }
+        // Sem kit no servidor: cai no fluxo local abaixo.
+      }
+      const { jobPdf, basePdf } = await import('./cvPdf')
+      if (ext.installed) {
+        const jt = await ext.jobText(q.url).catch(() => null)
+        if (jt?.text) { downloadDataUrl(jobPdf(resume, jt.text, q.title)); return }
+      }
+      downloadDataUrl(basePdf(resume))
+    } catch {
+      setSentKitMsg({ id: q.id, text: 'Não consegui abrir o currículo enviado agora. Tente abrir o kit da vaga.' })
+    }
+  }
   const job = ext.applyJob
   const lastBatchRef = useRef([]) // ids do último lote enviado por start()
   const handledFinishedAtRef = useRef(null) // finishedAt já fechado pelo fix 4
@@ -175,6 +231,29 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       })
     }
   }, [job?.done, job?.finishedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Currículo enviado anexado (12/2026): itens confirmados pela extensão
+  // ganham a referência do kit enviado — resolve via getKit, sem travar
+  // nada (falha silenciosa). Efeito separado do de resultados porque o
+  // resultado da extensão não traz o queueId (ele vive no item da fila).
+  // A guarda evita resolver o mesmo queueId duas vezes; o patch só toca
+  // itens sem sentKit. Também cura envios antigos ao abrir o app.
+  const sentKitExtRef = useRef(new Set())
+  useEffect(() => {
+    const pending = queue.filter((q) => q.status === 'enviada' && q.confirmedMode === 'extension' && q.queueId && !q.sentKit && !sentKitExtRef.current.has(q.queueId))
+    if (!pending.length) return
+    for (const q of pending) {
+      sentKitExtRef.current.add(q.queueId)
+      getKit(q.queueId).then((r) => {
+        if (!r?.ok || !r.kit) return
+        const ref = buildServerSentKit({ jobId: q.queueId, kitId: r.kit.id, contentHash: r.kit.content_hash })
+        if (!ref) return
+        setQueue((x) => x.map((y) => (y.id === q.id && !y.sentKit ? attachSentKit(y, ref) : y)))
+        setApps((a) => a.map((x) => (x.link === q.url && !x.sentKit ? attachSentKitToApp(x, ref) : x)))
+      }).catch(() => {})
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue])
 
   // Fechar o loop (fix-fila-travada-enviando): quando o job termina, os itens
   // do lote enviado que não têm resultado — e não estão mais pendentes — não
@@ -430,6 +509,15 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     setKitLoading(false)
     if (r.ok) {
       setKitData({ match_score: r.kit?.match_score, answers: r.kit?.answers || [], checklist: r.kit?.checklist || {}, pdf_url: r.pdf_url, pdf_missing: r.pdf_missing })
+      // Currículo enviado anexado (12/2026): item já enviado sem anexo
+      // ganha a referência do kit ao abrir o kit (cura envios antigos).
+      if (q.status === 'enviada' && !q.sentKit && r.kit) {
+        const ref = buildServerSentKit({ jobId: q.queueId, kitId: r.kit.id, contentHash: r.kit.content_hash })
+        if (ref) {
+          setQueue((x) => x.map((y) => (y.id === q.id && !y.sentKit ? attachSentKit(y, ref) : y)))
+          setApps((a) => a.map((x) => (x.link === q.url && !x.sentKit ? attachSentKitToApp(x, ref) : x)))
+        }
+      }
     } else if (r.error === 'kit_nao_preparado') {
       setKitError('Este kit ainda não foi preparado. Toque em “Preparar fila” — ou em “Baixar PDF do kit” abaixo para gerar o PDF no navegador.')
     } else if (r.error === 'tabelas_nao_aplicadas' || r.error === 'sem_rede') {
@@ -478,12 +566,19 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   // Confirmação em 1 clique (Fase 2): alimenta a fila e Candidaturas ao mesmo
   // tempo — a confirmação manual cria o registro que aparece no Painel e no
   // relatório copiável.
-  const confirmManual = (q, outcome, note = '') => {
-    const updated = confirmOutcome(q, outcome, note)
+  const confirmManual = async (q, outcome, note = '') => {
+    let updated = confirmOutcome(q, outcome, note)
+    // Currículo enviado anexado (12/2026): só para 'enviada', resolve a
+    // referência do kit antes de confirmar — falha resolve sem anexo e
+    // não trava a confirmação.
+    if (outcome === 'enviada') {
+      const ref = await resolveSentKitRef(q)
+      if (ref) updated = attachSentKit(updated, ref)
+    }
     setQueue((x) => x.map((y) => (y.id === q.id ? updated : y)))
     if (outcome === 'enviada') {
       const rec = appRecord(updated)
-      setApps((a) => (a.some((x) => x.link === rec.link) ? a.map((x) => (x.link === rec.link ? { ...x, status: 'Enviada', date: rec.date } : x)) : [rec, ...a]))
+      setApps((a) => (a.some((x) => x.link === rec.link) ? a.map((x) => (x.link === rec.link ? { ...x, status: 'Enviada', date: rec.date, ...(rec.sentKit ? { sentKit: rec.sentKit } : {}) } : x)) : [rec, ...a]))
     }
     setSkipFor(null); setSkipReason('')
   }
@@ -491,11 +586,15 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   // 'enviada' com origem 'muse' e a rodada avança pela reconciliação com a
   // fila (efeito abaixo). A lista continua com confirmManual (origem
   // 'manual'); a confirmação manual fora da rodada continua como antes.
-  const confirmMuse = (q, evidence = '') => {
-    const updated = confirmMuseSent(q, evidence)
+  const confirmMuse = async (q, evidence = '') => {
+    let updated = confirmMuseSent(q, evidence)
+    // Currículo enviado anexado (12/2026): resolve a referência do kit
+    // antes de confirmar (falha confirma sem anexo, sem travar).
+    const ref = await resolveSentKitRef(q)
+    if (ref) updated = attachSentKit(updated, ref)
     setQueue((x) => x.map((y) => (y.id === q.id ? updated : y)))
     const rec = appRecord(updated)
-    setApps((a) => (a.some((x) => x.link === rec.link) ? a.map((x) => (x.link === rec.link ? { ...x, status: 'Enviada', date: rec.date } : x)) : [rec, ...a]))
+    setApps((a) => (a.some((x) => x.link === rec.link) ? a.map((x) => (x.link === rec.link ? { ...x, status: 'Enviada', date: rec.date, ...(rec.sentKit ? { sentKit: rec.sentKit } : {}) } : x)) : [rec, ...a]))
   }
   const markOpened = (q) => {
     if (q.status === 'fila' || q.status === 'kit') {
@@ -846,6 +945,12 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                         {q.note && !q.failure && <span className="block text-xs text-slate-500">{q.note}</span>}
                         {q.status === 'pulada' && q.skipReason && <span className="block text-xs text-slate-500">Motivo: {q.skipReason}</span>}
                         {q.confirmedAt && q.status === 'enviada' && <span className="block text-xs text-slate-500">Confirmada em {new Date(q.confirmedAt).toLocaleDateString('pt-BR')}{q.confirmedMode === 'manual' ? ' (manual)' : q.confirmedMode === 'muse' ? ' (com a ajuda do Muse)' : ' (automática)'}</span>}
+                        {q.status === 'enviada' && q.sentKit && (
+                          <span className="block">
+                            <button onClick={() => viewSentKit(q)} title={sentKitLabel(q.sentKit)} className="text-xs text-sky-700 underline">Ver o currículo enviado</button>
+                            {sentKitMsg.id === q.id && sentKitMsg.text && <span className="block text-xs text-rose-600">{sentKitMsg.text}</span>}
+                          </span>
+                        )}
                         {q.cvHighlights && <span className="block text-xs text-sky-700">O kit destaca: {q.cvHighlights.join(', ') || 'nenhuma competência citada na vaga'}</span>}
                         {q.questions?.length > 0 && q.status === 'voce' && (
                           <span className="block text-xs text-amber-700">Perguntas: {q.questions.map((x) => cleanText(typeof x === 'string' ? x : x.label)).join(' · ')}

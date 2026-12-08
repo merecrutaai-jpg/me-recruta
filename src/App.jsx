@@ -23,7 +23,8 @@ import { exclusionList, excludedBy } from './exclusions'
 import { MODES, acceptedModes } from './workModes'
 import { CNAE_AREAS } from './cnaeAreas'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
-import { getServerQueue, confirmServer, getServerUsage } from './kitApi'
+import { getServerQueue, confirmServer, getServerUsage, getKit } from './kitApi'
+import { sentKitLabel, pickSentKitSource } from './sentKit'
 import { loginConfirmedAt, confirmLogin } from './loginConfirm'
 
 const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base', 'Enviar por e-mail']
@@ -161,7 +162,7 @@ export default function App({ user, onSignOut }) {
         </>}
         {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
-        {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} onEditBankAnswer={(label) => { setBankEdit(label); setTab('Configurações') }} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} /></>}
+        {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} onEditBankAnswer={(label) => { setBankEdit(label); setTab('Configurações') }} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} resume={resume} /></>}
         {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}
         {tab === 'Enviar por e-mail' && <EmailSend resume={resume} prefs={prefs} />}
       </main>
@@ -384,10 +385,46 @@ function SkillList({ title, items, tone, actions }) {
   )
 }
 
-function Applications({ apps, setApps, excluded, ext }) {
+function Applications({ apps, setApps, excluded, ext, resume }) {
   const empty = { platform: PLATFORMS[0].id, company: '', role: '', link: '', fit: '', status: STATUS[0] }
   const [copied, setCopied] = useState(false)
   const isBlocked = (c) => !!excludedBy(c, excluded)
+  // Currículo enviado anexado (12/2026): abre o PDF exato que foi enviado
+  // (mesma decisão do viewSentKit da fila: PDF guardado no servidor, PDF
+  // regenerado do kit, ou PDF do navegador). Só leitura; falha mostra
+  // mensagem na linha, sem crash.
+  const [sentKitMsg, setSentKitMsg] = useState({ id: '', text: '' })
+  const downloadDataUrl = (f) => {
+    const a = document.createElement('a')
+    a.href = f.dataUrl; a.download = f.name
+    document.body.appendChild(a); a.click(); a.remove()
+  }
+  const viewSentKit = async (a) => {
+    setSentKitMsg({ id: '', text: '' })
+    const ref = a?.sentKit
+    if (!ref) return
+    try {
+      if (ref.source === 'server') {
+        const r = await getKit(ref.jobId)
+        const source = pickSentKitSource({ ref, kitData: r?.ok ? r : null, extInstalled: !!ext?.installed })
+        if (source === 'server-pdf') { window.open(r.pdf_url, '_blank', 'noopener,noreferrer'); return }
+        if (source === 'server-regen') {
+          const { jobPdf } = await import('./cvPdf')
+          downloadDataUrl(jobPdf(resume, r.job.description || '', r.job.title || a.role))
+          return
+        }
+        // Sem kit no servidor: cai no fluxo local abaixo.
+      }
+      const { jobPdf, basePdf } = await import('./cvPdf')
+      if (ext?.installed) {
+        const jt = await ext.jobText(a.link).catch(() => null)
+        if (jt?.text) { downloadDataUrl(jobPdf(resume, jt.text, a.role)); return }
+      }
+      downloadDataUrl(basePdf(resume))
+    } catch {
+      setSentKitMsg({ id: a.id, text: 'Não consegui abrir o currículo enviado agora. Tente abrir o kit da vaga.' })
+    }
+  }
   const report = () => apps.map((a) => `${a.date} | ${cleanText(a.company) || 'empresa não informada na vaga'} | ${cleanText(a.role)} | ${PLATFORMS.find((p) => p.id === a.platform)?.name} | aderência ${a.fit ? `${a.fit}%` : 'não analisada'} | ${a.status}${a.externo ? ' · por fora' : ''}`).join('\n')
   const copy = async () => { try { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* sem clipboard */ } }
   const [form, setForm] = useState(empty)
@@ -460,10 +497,10 @@ function Applications({ apps, setApps, excluded, ext }) {
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-slate-500">
-            <tr>{['Data', 'Plataforma', 'Empresa', 'Cargo', 'Aderência', 'Status', ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+            <tr>{['Data', 'Plataforma', 'Empresa', 'Cargo', 'Aderência', 'Status', 'Currículo', ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
-            {filtered.length === 0 && <tr><td colSpan="7" className="px-4 py-6 text-center text-slate-400">Nenhuma candidatura neste filtro.</td></tr>}
+            {filtered.length === 0 && <tr><td colSpan="8" className="px-4 py-6 text-center text-slate-400">Nenhuma candidatura neste filtro.</td></tr>}
             {list.map((a) => (
               <tr key={a.id} className="border-t border-slate-100">
                 <td className="px-4 py-3">{a.date}</td>
@@ -479,6 +516,12 @@ function Applications({ apps, setApps, excluded, ext }) {
                     {STATUS.map((s) => <option key={s}>{s}</option>)}
                   </select>
                   {a.externo && <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-800" title="Enviada por fora da plataforma — só para o mapeamento">por fora</span>}
+                </td>
+                <td className="px-4 py-3">
+                  {a.sentKit
+                    ? <button onClick={() => viewSentKit(a)} title={sentKitLabel(a.sentKit)} className="text-xs text-sky-700 underline">Ver o currículo enviado</button>
+                    : <span className="text-slate-300">—</span>}
+                  {sentKitMsg.id === a.id && sentKitMsg.text && <span className="block text-xs text-rose-600">{sentKitMsg.text}</span>}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <button onClick={() => setApps((all) => all.filter((x) => x.id !== a.id))} className="text-slate-400 hover:text-red-600">✕</button>
