@@ -25,7 +25,7 @@ import {
 // a confirmação manual em 1 clique alimenta Candidaturas e o Painel.
 export const QUEUE_KEY = 'er.applyQueue'
 const PAGE_SIZE = 10
-const AUTO = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/(viewjob|rc\/clk)\?/ }
+const AUTO = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/(viewjob|rc\/clk)\?/, gupy: /^https:\/\/[a-z0-9-]+\.gupy\.io\/job\// }
 
 export function queueItem({ url, title, company, modes, platform, queueId }) {
   const u = normalizeUrl(url)

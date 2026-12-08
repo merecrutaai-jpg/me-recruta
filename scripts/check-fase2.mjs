@@ -77,7 +77,7 @@ const usage = usageToday({
   prefs: { autoApply: { enabled: true, hour: 9, platforms: { catho: { on: true, limit: 20 }, linkedin: { on: true, limit: 5 }, indeed: { on: true, limit: 5 } } } },
 })
 check('uso do dia: catho 1/20, linkedin 1/5', usage.rows.find((r) => r.id === 'catho')?.used === 1 && usage.rows.find((r) => r.id === 'catho')?.limit === 20 && usage.rows.find((r) => r.id === 'linkedin')?.used === 1, JSON.stringify(usage.rows))
-check('gupy/solides em breve', usage.rows.find((r) => r.id === 'gupy')?.ready === false && usage.rows.find((r) => r.id === 'solides')?.ready === false)
+check('gupy pronta, solides em breve', usage.rows.find((r) => r.id === 'gupy')?.ready === true && usage.rows.find((r) => r.id === 'solides')?.ready === false)
 
 // 8. Aprender resposta
 check('learnAnswer ok', learnAnswer('Quantos anos de React?', '3 anos').ok === true && learnAnswer('Quantos anos de React?', '3 anos').key === 'quantos anos de react')
