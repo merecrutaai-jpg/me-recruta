@@ -13,6 +13,7 @@ import PlatformDetail from './PlatformDetail'
 import { prefillFromResume } from './resumeParse'
 import useExtension from './useExtension'
 import InstallExtension from './InstallExtension'
+import { isMobileApp } from './isMobileApp'
 import { FIELDS } from './Generate'
 import { supabase, useStored, getLocal, setLocal, deleteMyData } from './supabase'
 import { adaptationFor } from './adaptation'
@@ -192,6 +193,14 @@ function Dashboard({ adaptation, apps, skills, setSkills, ext, prefs, setPrefs, 
           <span>Extensão conectada (v{ext.version}). Clique em “Abrir login”, entre no site e o status atualiza sozinho aqui.</span>
           <button onClick={() => ext.checkAll()} className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white">Verificar todas agora</button>
         </div>
+      ) : isMobileApp() ? (
+        <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-sm text-emerald-900 shadow-sm">
+          <p><strong>Use o Me Recruta no modo Muse</strong> — no celular não precisa instalar a extensão: o Muse abre as vagas no navegador, preenche com o kit e envia por você, todos os dias.</p>
+          <p className="text-xs text-emerald-900/80">Toque no botão para abrir o painel do Modo Muse, com o prompt diário pronto para copiar e colar no chat com o Muse.</p>
+          <button type="button" onClick={() => goTo('Candidaturas')} className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-700">
+            Utilize no modo Muse
+          </button>
+        </div>
       ) : (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm">
           <p><strong className="text-slate-800">Instale a extensão Me Recruta</strong> para o painel detectar sozinho em quais plataformas você está logado e analisar seus perfis.</p>
@@ -211,7 +220,7 @@ function Dashboard({ adaptation, apps, skills, setSkills, ext, prefs, setPrefs, 
                   <div className="flex-1">
                     <h2 className="font-semibold">{p.name}</h2>
                     <div className="text-xs">
-                      {!ext.installed ? <span className="text-slate-400">Instale a extensão para detectar o login</span>
+                      {!ext.installed ? <span className="text-slate-400">{isMobileApp() ? 'Login conferido ao enviar com o Muse' : 'Instale a extensão para detectar o login'}</span>
                         : !st.known ? <span className="text-amber-700">Ainda não verificado — abra o site</span>
                         : st.logged ? <span className="font-medium text-emerald-600">● Logado{st.account ? ` como ${st.account}` : ''}</span>
                         : <span className="text-slate-400">○ Não logado</span>}
