@@ -31,9 +31,9 @@ export default function UsagePanel({ queue, apps, prefs }) {
         {shown.map((r) => (
           <li key={r.id}>
             <div className="mb-1 flex justify-between text-sm">
-              <span className="font-medium">{r.name}{!r.ready && <span className="ml-2 text-xs font-normal text-slate-400">em breve</span>}</span>
+              <span className="font-medium">{r.name}{!r.ready && <span className="ml-2 text-xs font-normal text-slate-400">manual</span>}</span>
               <span className="text-slate-500">
-                {!r.ready ? 'envio automático ainda não disponível nesta plataforma'
+                {!r.ready ? `${r.used} enviada(s) hoje · só manual`
                   : !r.on ? `${r.used} enviada(s) hoje · limite pausado`
                   : `${r.used}/${r.limit} hoje${r.used >= r.limit ? ' · limite do dia atingido' : ''}`}
               </span>
