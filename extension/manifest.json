@@ -57,6 +57,16 @@
     },
     {
       "matches": [
+        "https://*.gupy.io/job/*",
+        "https://*.gupy.io/candidates/*"
+      ],
+      "js": [
+        "content/gupy-apply.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "https://smartapply.indeed.com/*"
       ],
       "js": [

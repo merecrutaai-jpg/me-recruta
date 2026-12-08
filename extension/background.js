@@ -100,7 +100,7 @@ async function sendToTab(tabId, msg, tries = 6) {
   }
   // Motivo específico (Fase 2): diz o que estava sendo tentado e quantas vezes,
   // em vez do genérico "a página não respondeu".
-  const action = { 'cathoapply:run': 'candidatar na Catho', 'liapply:run': 'candidatar no LinkedIn', 'indeedapply:run': 'candidatar no Indeed', 'liskills:read': 'ler as competências do LinkedIn', 'catho:read': 'ler o perfil da Catho' }[msg?.type] || `executar “${msg?.type || 'pedido desconhecido'}”`
+  const action = { 'cathoapply:run': 'candidatar na Catho', 'liapply:run': 'candidatar no LinkedIn', 'indeedapply:run': 'candidatar no Indeed', 'gupyapply:run': 'candidatar na Gupy', 'liskills:read': 'ler as competências do LinkedIn', 'catho:read': 'ler o perfil da Catho' }[msg?.type] || `executar “${msg?.type || 'pedido desconhecido'}”`
   return { ok: false, error: `a página da vaga não respondeu ao pedido de ${action} depois de ${tries} tentativas — recarregue a página e tente de novo`, code: 'pagina-sem-resposta' }
 }
 
@@ -255,8 +255,8 @@ async function profileFull(platform) {
 
 // ---- Candidatura automática (fila). Hoje: Catho ("Quero me candidatar" da própria vaga). ----
 // item: { id, platform, url, title, company, modes? }  — modes = modalidades da vaga, se conhecidas.
-const APPLY_URL = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/viewjob\?jk=[a-z0-9]+$/i }
-const APPLY_MSG = { catho: 'cathoapply:run', linkedin: 'liapply:run', indeed: 'indeedapply:run' }
+const APPLY_URL = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/viewjob\?jk=[a-z0-9]+$/i, gupy: /^https:\/\/[a-z0-9-]+\.gupy\.io\/job\// }
+const APPLY_MSG = { catho: 'cathoapply:run', linkedin: 'liapply:run', indeed: 'indeedapply:run', gupy: 'gupyapply:run' }
 // ---- Fila de candidaturas: roda até o fim; pode pausar, continuar e parar ----
 // Controle em chrome.storage: applyCtl = 'run' | 'pause' | 'stop'. Itens restantes ficam em
 // applyJob.pending, então a fila continua mesmo se o Chrome reiniciar o service worker.
@@ -639,7 +639,7 @@ async function findCathoJobs(roles, modes, limit) {
 
 // Formato novo { enabled, hour, platforms: { catho: { on, limit } } } e antigo { enabled, catho, hour }.
 function autoCfgBg(a) {
-  const d = { catho: { on: true, limit: 10 }, linkedin: { on: true, limit: 5 }, indeed: { on: true, limit: 5 } }
+  const d = { catho: { on: true, limit: 10 }, linkedin: { on: true, limit: 5 }, indeed: { on: true, limit: 5 }, gupy: { on: true, limit: 5 } }
   if (!a) return { enabled: false, hour: 9, platforms: d }
   const platforms = { ...d, ...(a.platforms || {}) }
   if (!a.platforms && a.catho != null) platforms.catho = { on: true, limit: Number(a.catho) || 0 }
@@ -697,7 +697,31 @@ async function findIndeedJobs(roles, modes, limit) {
   }
   return [...found.values()]
 }
-const FINDERS = { catho: findCathoJobs, linkedin: findLinkedinJobs, indeed: findIndeedJobs }
+// Gupy: reutiliza a mesma API pública do Mercado (portal.gupy.io, sem
+// login) — a busca já era feita pela extensão em marketFetch. O finder
+// devolve vagas no formato dos demais finders; a candidatura em si exige
+// login e roda pelo content script gupy-apply.js (feat-gupy-apply).
+async function findGupyJobs(roles, modes, limit) {
+  const applied = new Set((await get('jobs', [])).filter((j) => j.appliedAt).map((j) => cvKey(j.url)))
+  const found = new Map()
+  const all = !modes?.length || modes.length >= 3
+  const list = all ? [null] : modes.filter((m) => GUPY_MODE[m])
+  for (const role of roles) {
+    for (const m of list) {
+      const wp = m ? `&workplaceType=${GUPY_MODE[m]}` : ''
+      const j = await fetch(`https://portal.gupy.io/api/job-search/jobs?jobName=${encodeURIComponent(role)}&limit=100&offset=0${wp}`, { credentials: 'omit' }).then((x) => x.json())
+      for (const x of j?.data || []) {
+        if (!x.jobUrl || found.has(cvKey(x.jobUrl)) || applied.has(cvKey(x.jobUrl))) continue
+        if (!titleFits(x.name || '', role)) continue
+        found.set(cvKey(x.jobUrl), { id: x.jobUrl, platform: 'gupy', url: x.jobUrl, title: x.name, company: x.careerPageName || '', modes: all ? [] : modes, role, foundAt: new Date().toISOString() })
+      }
+      await sleep(400)
+      if (found.size >= limit) return [...found.values()]
+    }
+  }
+  return [...found.values()]
+}
+const FINDERS = { catho: findCathoJobs, linkedin: findLinkedinJobs, indeed: findIndeedJobs, gupy: findGupyJobs }
 
 async function runDaily(force = false) {
   const profile = await get('profile', null)

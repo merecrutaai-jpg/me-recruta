@@ -4,7 +4,7 @@ export const AUTO_PLATFORMS = [
   { id: 'catho', name: 'Catho', ready: true, limit: 10 },
   { id: 'linkedin', name: 'LinkedIn', ready: true, limit: 5, note: 'Candidatura simplificada' },
   { id: 'indeed', name: 'Indeed', ready: true, limit: 5, note: 'Candidatura simplificada do Indeed' },
-  { id: 'gupy', name: 'Gupy', ready: false, limit: 5 },
+  { id: 'gupy', name: 'Gupy', ready: true, limit: 5 },
   { id: 'solides', name: 'Sólides', ready: false, limit: 5 },
   // Glassdoor: só envio manual (kit + abrir a vaga). Sem automação da
   // extensão e sem busca de mercado/salários no servidor: o probe de

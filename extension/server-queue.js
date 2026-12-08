@@ -5,7 +5,7 @@
 // extensão pede a fila e a confirmação ao app (aba logada) pelo canal
 // app:ask — quem chama a API é o app, com a sessão da pessoa.
 ;(() => {
-  const SENDABLE = ['catho', 'linkedin', 'indeed'] // Gupy/Sólides: "em breve"
+  const SENDABLE = ['catho', 'linkedin', 'indeed', 'gupy'] // Sólides/Glassdoor: "em breve"
 
   // Mesma normalização de src/queue.js normalizeUrl: host em minúsculas, sem
   // barra final; o Indeed identifica a vaga pelo ?jk=, que é preservado.
@@ -84,6 +84,7 @@
   // respondeu". O servidor guarda em failure_code/failure_message.
   function failureCodeFor(r = {}) {
     if (r.needs === 'login') return { code: 'login', message: 'A plataforma pediu login/cadastro. Entre no site e tente de novo.' }
+    if (r.needs === 'teste') return { code: 'teste', message: r.error || 'A vaga inclui um teste que só você pode fazer. Abra a vaga e faça o teste.' }
     if (r.needs === 'verificacao') return { code: 'verificacao', message: r.error || 'A plataforma pediu uma verificação (captcha ou confirmação). Resolva na página da vaga e tente de novo.' }
     if (r.needs === 'questionario') {
       return r.unknownFormat

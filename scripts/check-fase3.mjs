@@ -29,7 +29,8 @@ const row = { id: 'job-uuid-1', queue_id: 'q-uuid-1', url: 'https://www.catho.co
 const mapped = SQ.mapServerItem(row)
 check('mapServerItem: id normalizado + queueId + plataforma', mapped?.id === 'https://www.catho.com.br/vagas/dev/123' && mapped?.queueId === 'job-uuid-1' && mapped?.platform === 'catho' && mapped?.status === 'fila', JSON.stringify(mapped))
 check('mapServerItem: sem url não mapeia', SQ.mapServerItem({ id: 'x', title: 'Sem url' }) === null)
-check('mapServerItem: plataforma sem automático vira outra', SQ.mapServerItem({ ...row, platform: 'gupy' })?.platform === 'outra')
+check('mapServerItem: plataforma sem automático vira outra', SQ.mapServerItem({ ...row, platform: 'solides' })?.platform === 'outra')
+check('mapServerItem: gupy mapeia como gupy (automática)', SQ.mapServerItem({ ...row, platform: 'gupy', url: 'https://empresa.gupy.io/job/9' })?.platform === 'gupy')
 check('mapServerItem: indeed com jk preservado no id', SQ.mapServerItem({ id: 'j2', url: 'https://br.indeed.com/viewjob?jk=AbC123&from=x', platform: 'indeed', status: 'kit' })?.id === 'https://br.indeed.com/viewjob?jk=abc123')
 
 // 2. Escolha da lista para enviar
@@ -38,18 +39,19 @@ const items = [
   { id: 'b', url: 'https://www.catho.com.br/vagas/dev/2/', platform: 'catho', status: 'kit' },
   { id: 'c', url: 'https://www.catho.com.br/vagas/dev/3/', platform: 'catho', status: 'enviada' },
   { id: 'd', url: 'https://www.linkedin.com/jobs/view/4/', platform: 'linkedin', status: 'fila' },
-  { id: 'e', url: 'https://portal.gupy.io/job/5', platform: 'gupy', status: 'fila' },
+  { id: 'e', url: 'https://vagas.solides.com.br/vaga/5', platform: 'solides', status: 'fila' },
   { id: 'f', url: 'https://www.catho.com.br/vagas/dev/6/', platform: 'catho', status: 'voce' },
 ]
 const picked = SQ.pickRunList(items, { remainingByPlatform: { catho: 1, linkedin: 5 }, limit: 10 })
 check('pickRunList: só fila/kit, só plataforma automática, respeita restante', picked.length === 2 && picked[0].id === 'a' && picked[1].id === 'd', JSON.stringify(picked.map((i) => i.id)))
+check('pickRunList: gupy (automática) entra com restante', SQ.pickRunList([{ id: 'g', url: 'https://empresa.gupy.io/job/9', platform: 'gupy', status: 'fila' }], { remainingByPlatform: { gupy: 2 }, limit: 10 }).length === 1)
 check('pickRunList: teto total', SQ.pickRunList(items, { remainingByPlatform: { catho: 5, linkedin: 5 }, limit: 1 }).length === 1)
 check('pickRunList: sem restante não escolhe', SQ.pickRunList(items, { remainingByPlatform: { catho: 0, linkedin: 0 } }).length === 0)
 
 // 3. Restante do dia a partir da contagem do servidor
 const cfg = { enabled: true, hour: 9, platforms: { catho: { on: true, limit: 10 }, linkedin: { on: true, limit: 5 }, indeed: { on: false, limit: 5 } } }
 const rem = SQ.remainingByPlatform({ used: { catho: 7, linkedin: 5 } }, cfg)
-check('remainingByPlatform: limite configurado menos uso do servidor', rem?.catho === 3 && rem?.linkedin === 0 && rem?.indeed === 0, JSON.stringify(rem))
+check('remainingByPlatform: limite configurado menos uso do servidor', rem?.catho === 3 && rem?.linkedin === 0 && rem?.indeed === 0 && rem?.gupy === 0, JSON.stringify(rem))
 check('remainingByPlatform: sem contagem do servidor → null (fallback local)', SQ.remainingByPlatform(null, cfg) === null && SQ.remainingByPlatform({}, cfg) === null)
 
 // 4. Confirmação nas 3 primeiras candidaturas
@@ -63,7 +65,7 @@ check('confirmFor: pulada guarda motivo', SQ.confirmFor({ skipped: true, error: 
 check('confirmFor: questionário → voce', SQ.confirmFor({ needs: 'questionario' }).outcome === 'voce')
 check('confirmFor: falha com motivo específico', (() => { const c = SQ.confirmFor({ error: 'a página não respondeu' }); return c.outcome === 'nao-enviada' && c.failure_code === 'pagina-sem-resposta' })())
 check('confirmFor: login → voce (precisa da pessoa)', (() => { const c = SQ.confirmFor({ needs: 'login' }); return c.outcome === 'voce' && /login/.test(c.note || '') })())
-check('failureCodeFor: códigos específicos por falha', SQ.failureCodeFor({ needs: 'verificacao' }).code === 'verificacao' && SQ.failureCodeFor({ error: 'tempo esgotado (30s)' }).code === 'tempo-esgotado' && SQ.failureCodeFor({ needs: 'questionario', unknownFormat: true }).code === 'questionario-formato' && SQ.failureCodeFor({}).code === 'falha')
+check('failureCodeFor: códigos específicos por falha', SQ.failureCodeFor({ needs: 'verificacao' }).code === 'verificacao' && SQ.failureCodeFor({ needs: 'teste' }).code === 'teste' && SQ.failureCodeFor({ error: 'tempo esgotado (30s)' }).code === 'tempo-esgotado' && SQ.failureCodeFor({ needs: 'questionario', unknownFormat: true }).code === 'questionario-formato' && SQ.failureCodeFor({}).code === 'falha')
 
 // 6. Extensão: fiação com o servidor
 const bg = file('extension/background.js')
