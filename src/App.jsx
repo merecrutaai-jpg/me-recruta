@@ -24,6 +24,7 @@ import { MODES, acceptedModes } from './workModes'
 import { CNAE_AREAS } from './cnaeAreas'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply'
 import { getServerQueue, confirmServer, getServerUsage } from './kitApi'
+import { loginConfirmedAt, confirmLogin } from './loginConfirm'
 
 const TABS = ['Painel', 'Mercado', 'Configurações', 'Plano por plataforma', 'Gerar perfis', 'Habilidades', 'Candidaturas', 'Currículo base', 'Enviar por e-mail']
 
@@ -172,8 +173,13 @@ function Dashboard({ adaptation, apps, skills, setSkills, ext, prefs, setPrefs, 
   const [openId, setOpenId] = useState(null)
   const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) } catch { return '' } }
   // Status de login: só a extensão informa (ela lê a página de cada site no seu navegador).
+  // Exceção: a confirmação manual ("Já estou logada") preenche a lacuna quando a extensão
+  // NÃO sabe o status — é o caso do Glassdoor, que a extensão nem vigia. Se a extensão
+  // sabe positivamente que não há login, o "Não logado" dela continua valendo.
   const statusOf = (id) => {
+    const manualAt = loginConfirmedAt(prefs, id)
     const e = ext.installed ? ext.status[id] : null
+    if (manualAt && (!e || e.logged == null)) return { known: true, logged: true, manual: true, when: fmt(manualAt) }
     if (!e || e.logged == null) return { known: false, logged: false }
     const days = e.cookieExpiresAt ? Math.round((Date.parse(e.cookieExpiresAt) - Date.now()) / 864e5) : null
     return { known: true, logged: !!e.logged, account: e.account ? String(e.account) : '', when: e.checkedAt ? fmt(e.checkedAt) : '', expiresDays: days, watched: e.via === 'cookie' }
@@ -220,11 +226,11 @@ function Dashboard({ adaptation, apps, skills, setSkills, ext, prefs, setPrefs, 
                   <div className="flex-1">
                     <h2 className="font-semibold">{p.name}</h2>
                     <div className="text-xs">
-                      {!ext.installed ? <span className="text-slate-400">{isMobileApp() ? 'Login conferido ao enviar com o Muse' : 'Instale a extensão para detectar o login'}</span>
+                      {!ext.installed && !st.manual ? <span className="text-slate-400">{isMobileApp() ? 'Login conferido ao enviar com o Muse' : 'Instale a extensão para detectar o login'}</span>
                         : !st.known ? <span className="text-amber-700">Ainda não verificado — abra o site</span>
-                        : st.logged ? <span className="font-medium text-emerald-600">● Logado{st.account ? ` como ${st.account}` : ''}</span>
+                        : st.logged ? <span className="font-medium text-emerald-600">● Logado{st.manual ? ' (confirmado por você)' : st.account ? ` como ${st.account}` : ''}</span>
                         : <span className="text-slate-400">○ Não logado</span>}
-                      {st.known && <div className="text-slate-400">{st.watched ? 'Conexão vigiada pela extensão' : 'Detectado ao visitar o site'} · {st.when}</div>}
+                      {st.known && <div className="text-slate-400">{st.manual ? 'Confirmado por você' : st.watched ? 'Conexão vigiada pela extensão' : 'Detectado ao visitar o site'} · {st.when}</div>}
                       {st.logged && st.expiresDays != null && st.expiresDays <= 7 && <div className="font-medium text-amber-700">Login expira em {Math.max(0, st.expiresDays)} dia(s): entre de novo</div>}
                       {ext.installed && st.known && !st.logged && st.watched && <div className="font-medium text-amber-700">Conexão perdida: clique em “Abrir login”</div>}
                     </div>
@@ -243,6 +249,13 @@ function Dashboard({ adaptation, apps, skills, setSkills, ext, prefs, setPrefs, 
                   className="block rounded-lg bg-slate-900 px-3 py-2 text-center text-sm font-medium text-white hover:bg-slate-700">
                   {st.logged ? `Abrir ${p.name}` : 'Abrir login'}
                 </a>
+                {!st.known && (
+                  <button type="button" onClick={() => setPrefs((prev) => confirmLogin(prev, p.id))}
+                    title="O Painel não detecta o login nesta plataforma: confirme você mesma que já entrou no site"
+                    className="mt-2 block w-full rounded-lg border border-slate-300 px-3 py-2 text-center text-sm font-medium text-slate-700 hover:bg-slate-50">
+                    Já estou logada
+                  </button>
+                )}
               </div>
             </div>
           )
