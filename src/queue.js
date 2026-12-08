@@ -367,6 +367,42 @@ export const MUSE_SEARCH_PLATFORMS = [
   { id: 'glassdoor', via: 'navegador' },
 ]
 
+// Marca uma plataforma como buscada no Modo Muse (08/12/2026): registra
+// `searchedAt` (e limpa o contador de achadas, que só a Gupy preenche).
+// Pura: usada pelo painel do modo (openMuseSearch) e pela aba de busca
+// (Search.jsx grava direto no estado persistido) — antes, só o botão do
+// painel marcava, então buscas abertas pela aba de busca não atualizavam
+// o "buscada às" (Catho/LinkedIn/Indeed ficaram com a marca antiga).
+// Plataforma desconhecida não toca no estado; sem `now`, usa a hora atual.
+export function markMuseSearchOpened(search, platformId, now = new Date()) {
+  if (!platformId || !MUSE_SEARCH_PLATFORMS.some((p) => p.id === platformId)) return search || { jobs: [], at: null, terms: [] }
+  const base = search || { jobs: [], at: null, terms: [] }
+  const at = now instanceof Date ? now.toISOString() : String(now || new Date().toISOString())
+  return { ...base, platforms: { ...(base.platforms || {}), [platformId]: { searchedAt: at, found: null } } }
+}
+
+// Resumo local de POST /api/queue/prepare (08/12/2026): compara a fila
+// antes e depois de applyPrepareResults e conta o que realmente mudou no
+// navegador. O servidor conta em `prepared` todo item com kit — incluindo
+// os que já estavam prontos (cache) e os sem correspondente local — então
+// a mensagem "N kit(s) pronto(s)" mentia quando o filtro "Kit pronto" não
+// subia junto. `localOnly` são os itens "Na fila" sem queueId: o servidor
+// nem os conhece, então nenhum "Preparar fila" gera o kit deles.
+export function prepareLocalSummary(before, after) {
+  const was = new Map((before || []).map((q) => [q.id, q]))
+  let newlyReady = 0, alreadyReady = 0, stillPending = 0, localOnly = 0
+  for (const q of after || []) {
+    if (q?.status === 'kit') {
+      if (was.get(q.id)?.status === 'kit') alreadyReady++
+      else if (was.has(q.id)) newlyReady++
+    } else if (q?.status === 'fila') {
+      stillPending++
+      if (!q?.queueId) localOnly++
+    }
+  }
+  return { newlyReady, alreadyReady, stillPending, localOnly }
+}
+
 // Prompt diário do Modo Muse no celular (08/12/2026): texto pronto para a
 // usuária mandar para o Muse (ver MuseDailyPrompt.jsx). O caminho principal
 // é a Web Share API (navigator.share): o app Muse é um destino de

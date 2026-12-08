@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { getLocal, setLocal, pushRemote } from './supabase'
+import { MUSE_SEARCH_KEY, markMuseSearchOpened } from './queue'
 
 const enc = encodeURIComponent
 const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -64,6 +66,21 @@ export default function Search({ resume, filters, setFilters, roles, setRoles })
   }
 
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+  // Abrir uma busca por aqui também marca a plataforma como buscada no Modo
+  // Muse (mesma marca do botão "Abrir busca" da fila): antes, só o botão
+  // da fila marcava, então o "buscada às" não atualizava quando a busca era
+  // aberta por esta aba (bug de 08/12/2026 — Catho/LinkedIn/Indeed com a
+  // marca antiga). Grava direto no estado persistido (a fila remonta ao
+  // voltar para a aba Candidaturas e lê a marca nova).
+  const recordSearchOpened = (platformId) => {
+    try {
+      const now = new Date().toISOString()
+      const current = getLocal(MUSE_SEARCH_KEY, { jobs: [], at: null, terms: [] })
+      const next = markMuseSearchOpened(current, platformId, now)
+      setLocal(MUSE_SEARCH_KEY, next)
+      pushRemote(MUSE_SEARCH_KEY, next)
+    } catch { /* sem storage: a marca só não é registrada */ }
+  }
   const field = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900'
   const current = roles.find((r) => r.cargo === filters.role)
   const terms = current?.termos?.length ? [current.cargo, ...current.termos.filter((t) => t !== current.cargo)] : filters.role ? [filters.role] : []
@@ -138,7 +155,7 @@ export default function Search({ resume, filters, setFilters, roles, setRoles })
               <div key={t} className="flex flex-wrap items-center gap-2">
                 <span className="w-44 shrink-0 text-sm font-medium">{t}</span>
                 {searchLinks(t, shown).map((l) => (
-                  <a key={l.id} href={l.url} target="_blank" rel="noreferrer"
+                  <a key={l.id} href={l.url} target="_blank" rel="noreferrer" onClick={() => recordSearchOpened(l.id)}
                     className="rounded-full border border-slate-200 px-3 py-1 text-xs hover:border-slate-900">{l.name}</a>
                 ))}
               </div>

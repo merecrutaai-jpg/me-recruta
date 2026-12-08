@@ -52,7 +52,7 @@ check('qualquer plataforma desconhecida ganha o padrão', resolvePlatformLimit({
 const applyQueue = file('src/ApplyQueue.jsx')
 check('front filtra os pulados da resposta do prepare', /filter\(\(x\) => x\.status === 'pulado'\)/.test(applyQueue))
 check('front mostra o motivo do pulo', /pulei \$\{skipped\.length\} vaga/.test(applyQueue))
-check('"Nenhum kit novo" só com resposta sem itens', /\(r\.results \|\| \[\]\)\.length > 0/.test(applyQueue))
+check('"Nenhum kit novo" só com resposta sem itens', /else if \(\(r\.results \|\| \[\]\)\.length === 0\) msg = 'Nenhum kit novo — a fila está vazia ou os kits já estavam prontos\.'/.test(applyQueue) && /else if \(failed\.length \+ skipped\.length === 0\) msg = 'Nenhum kit novo — os kits já estavam prontos\.'/.test(applyQueue))
 
 // 4. Aderência: o front calcula o número (o servidor não devolve
 // match_score no import) e a mensagem nunca deixa o % solto.

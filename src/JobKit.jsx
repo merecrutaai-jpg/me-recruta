@@ -17,7 +17,7 @@ async function copyText(text, setCopied, key) {
   setTimeout(() => setCopied(''), 1500)
 }
 
-export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, onDownloadLocal }) {
+export default function JobKit({ job, kit, loading, error, notice, localPdfHint, onClose, onOpenJob, onDownloadLocal }) {
   const [copied, setCopied] = useState('')
   const match = kit?.match_score ?? kit?.match ?? null
   const answers = kit?.answers || []
@@ -42,6 +42,7 @@ export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, o
           </div>
           {loading && <p className="mt-3 text-sm text-slate-500">Preparando o kit…</p>}
           {error && <p className="mt-3 text-sm text-red-700">{error}</p>}
+          {notice && <p className="mt-3 text-sm text-emerald-700">{notice}</p>}
           {!loading && !error && kit && (
             <div className="mt-3">
               <div className="mb-1 flex justify-between text-sm">
@@ -71,7 +72,7 @@ export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, o
                 <img src={PIPO.hero} alt="Pipo voando com um mini currículo" className="h-10 w-10 shrink-0 rounded-full object-cover" />
                 <span><strong>Kit pronto!</strong> É só baixar, copiar e enviar — o Pipo já deixou tudo no jeito. ✈️</span>
               </p>
-              {!kit.pdf_url && <p className="text-xs text-slate-500">O PDF do servidor não ficou guardado (bucket “kits” ainda não configurado). O botão acima gera o PDF no seu navegador, com o mesmo conteúdo.</p>}
+              {!kit.pdf_url && localPdfHint && <p className="text-xs text-slate-500">{localPdfHint}</p>}
               <div>
                 <h4 className="font-semibold">Respostas prontas para colar</h4>
                 {answers.length === 0 && <p className="mt-1 text-slate-500">Nenhuma resposta prevista para esta vaga — responda na página da vaga com os seus dados. Se editar uma resposta depois, salve-a no banco pela fila.</p>}
@@ -113,6 +114,7 @@ export default function JobKit({ job, kit, loading, error, onClose, onOpenJob, o
                 <button onClick={onDownloadLocal} className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white">Baixar PDF do kit</button>
                 {job?.url && <button onClick={onOpenJob} className="rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 font-medium text-sky-800">Abrir vaga em nova aba →</button>}
               </div>
+              {localPdfHint && <p className="text-xs text-slate-500">{localPdfHint}</p>}
               {!error && <p className="text-slate-500">Este kit ainda não foi preparado. Toque em “Preparar fila” na aba Candidaturas — leva segundos por vaga e respeita os limites do dia.</p>}
             </div>
           )}

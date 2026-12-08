@@ -137,7 +137,7 @@ check('busca: collectMuseJobs junta os recent de summarize, sem repetir URL, cap
 check('busca: linha "Como a busca é feita" — Gupy via servidor, demais pelo navegador', /Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides e Glassdoor pelo navegador/.test(aq))
 check('busca: linha de progresso Busca → fila → kit → envio', /Busca → fila → kit → envio:/.test(aq) && /enviáveis com o Muse/.test(aq))
 check('busca: adicionar usa queueItem + dedupeKey (como o Mercado)', /const addMuseJob[\s\S]*?queueItem\(\{ \.\.\.j, title: j\.name/.test(aq) && /dedupeKey\(x\) === dedupeKey\(it\)/.test(aq))
-check('busca: lista com "Adicionar à fila" e "na fila"', /Adicionar à fila<\/button>/.test(aq) && /na fila<\/span>/.test(aq))
+check('busca: lista com "Adicionar à fila" e o estado real da vaga', /Adicionar à fila<\/button>/.test(aq) && /QUEUE_LABEL\[hit\.status\] \|\| hit\.status/.test(aq) && !/na fila<\/span>/.test(aq))
 check('busca: lembrete de Preparar fila para o kit', /Depois de adicionar, toque em “Preparar fila” para gerar o kit/.test(aq))
 
 // 11. Painel da rodada: o Muse faz navegação, preenchimento e confirmação.
@@ -165,7 +165,7 @@ check('busca 6: seção lista as 6 plataformas com o modo de busca', /MUSE_SEARC
 check('busca 6: "Abrir busca" chama openMuseSearch por plataforma', /onClick=\{\(\) => openMuseSearch\(p\.id\)\}/.test(aq) && /Abrir busca\s*<\/button>/.test(aq))
 check('busca 6: openMuseSearch usa o cargo principal e os construtores existentes', /const link = searchLinks\(terms\[0\], \{ city: prefs\.city \|\| '', mode: prefs\.remote === 'sim' \? 'remoto' : 'qualquer', easyApply: false \}\)\.find\(\(l\) => l\.id === platformId\)/.test(aq) && /window\.open\(link\.url, '_blank', 'noopener,noreferrer'\)/.test(aq))
 check('busca 6: sem cargo de foco não há busca pelo navegador (negativo)', /const openMuseSearch = \(platformId\) => \{[\s\S]*?if \(!terms\.length\) \{ setMuseSearchErr\('Nenhum cargo de foco em Configurações para buscar vagas\.'\)/.test(aq))
-check('busca 6: busca pelo navegador registra o status por plataforma', /\[platformId\]: \{ searchedAt: now, found: null \}/.test(aq) && /platforms: \{ \.\.\.\(s\?\.platforms \|\| \{\}\)/.test(aq))
+check('busca 6: busca pelo navegador registra o status por plataforma', /setMuseSearch\(\(s\) => markMuseSearchOpened\(s, platformId\)\)/.test(aq) && /markMuseSearchOpened\(search, platformId/.test(queueJs) && /\[platformId\]: \{ searchedAt: at, found: null \}/.test(queueJs))
 check('busca 6: busca da Gupy registra encontradas por plataforma', /gupy: \{ searchedAt: now, found: jobs\.length \}/.test(aq))
 check('busca 6: estado antigo sem platforms continua válido (negativo)', /\(museSearch\?\.platforms \|\| \{\}\)/.test(aq))
 check('busca 6: rótulo "via servidor" só sai do via da plataforma (negativo)', /p\.via === 'servidor' \? 'via servidor' : 'pelo navegador — precisa do login'/.test(aq) && MUSE_SEARCH_PLATFORMS.filter((p) => p.via === 'servidor').length === 1)
