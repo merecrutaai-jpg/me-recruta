@@ -33,7 +33,9 @@ export async function initStore(userId) {
 }
 
 const timers = new Map()
-function pushRemote(key, value) {
+// Envia o estado para a conta (debounce de 800ms); exportado para a aba
+// de busca gravar a marca de busca (Search.jsx) sem passar pelo useStored.
+export function pushRemote(key, value) {
   if (!supabase || uid === 'local') return
   clearTimeout(timers.get(key))
   timers.set(key, setTimeout(async () => {

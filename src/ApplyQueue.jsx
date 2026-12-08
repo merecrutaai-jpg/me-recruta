@@ -5,13 +5,13 @@ import { cleanText } from './text'
 import { exclusionList, excludedBy } from './exclusions'
 import { acceptedModes, allModes, modeLabel } from './workModes'
 import AnswerPanel from './AnswerPanel'
-import { AUTO_PLATFORMS, autoCfg, prepareLimits } from './autoApply'
+import { autoCfg, prepareLimits } from './autoApply'
 import { PLATFORMS } from './platforms'
 import UsagePanel from './Usage'
 import JobKit from './JobKit'
 import MuseProfile from './MuseProfile'
 import MuseDailyPrompt from './MuseDailyPrompt'
-import { importJob, prepareQueue, getKit } from './kitApi'
+import { importJob, prepareQueue, getKit, getServerUsage } from './kitApi'
 import { fetchGupyResults, collectMuseJobs } from './market'
 import { searchLinks } from './Search'
 import { matchScore } from '../lib/kit.js'
@@ -21,6 +21,7 @@ import {
   normalizeUrl, dedupeKey, migrateQueue, upsertQueueItems, failureReason,
   confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
   applyPrepareResults, SENDING_NOTE, isStuckSending, recoverStuckSending, missingBatchResults,
+  usageToday, markMuseSearchOpened, prepareLocalSummary,
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound, museRoundProgress,
   advanceMuseRound, stopMuseRound, museStopItem,
   MUSE_SEARCH_KEY, MUSE_SEARCH_PLATFORMS, museSearchTerms, confirmMuseSent,
@@ -75,6 +76,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [kitData, setKitData] = useState(null)
   const [kitLoading, setKitLoading] = useState(false)
   const [kitError, setKitError] = useState('')
+  const [kitDownloadNote, setKitDownloadNote] = useState('')
   // Modo Muse (celular sem extensão): rodada guiada persistida como o resto
   // da fila (localStorage + user_state). O Muse abre cada vaga no navegador,
   // preenche com o kit, anexa o PDF e confirma; a rodada para com motivo em
@@ -90,21 +92,43 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   // navegar; persistida como o resto da fila).
   const [museProfile, setMuseProfile] = useStored(MUSE_PROFILE_KEY, {})
 
-  // PDF da vaga (fallback local do kit, via extensão): texto da vaga (lido pela
-  // extensão) + currículo base → PDF (sem texto novo).
-  const makeCv = async (q, open = true) => {
-    setErr('')
-    try {
+  // Download real de um arquivo gerado no navegador (mesmo padrão do PDF
+  // local de "Gerar perfis"): a pré-visualização por window.open não
+  // produzia arquivo no navegador do celular.
+  const downloadDataUrl = (f) => {
+    const a = document.createElement('a')
+    a.href = f.dataUrl; a.download = f.name
+    document.body.appendChild(a); a.click(); a.remove()
+  }
+  // PDF da vaga no navegador: texto da vaga (lido pela extensão) + currículo
+  // base → PDF adaptado (sem texto novo). Sem a extensão não há quem leia o
+  // texto da vaga na página — e sem ele não dá para adaptar: o download sai
+  // do currículo BASE (não adaptado), avisado no diálogo. Antes, sem a
+  // extensão o botão não produzia arquivo nenhum: jobText ficava até 120s
+  // sem resposta, o erro era engolido aqui dentro e o diálogo fechava mesmo
+  // assim (bug de 08/12/2026 — travou o envio de uma vaga no LinkedIn).
+  // Devolve { adapted, name } ou lança o erro (quem chama decide o que mostrar).
+  const makeCv = async (q) => {
+    if (!resume.trim()) throw new Error('Cadastre o currículo base antes de baixar o PDF.')
+    const { jobPdf, basePdf } = await import('./cvPdf')
+    if (ext.installed) {
       const jt = await ext.jobText(q.url)
       if (!jt?.text) throw new Error(jt?.error || 'Não consegui ler a vaga.')
-      const { jobPdf } = await import('./cvPdf')
       const f = jobPdf(resume, jt.text, q.title)
       await ext.setJobCv(q.url, { name: f.name, type: f.type, dataUrl: f.dataUrl })
       // PDF gerado no navegador = kit pronto (Fase 2; o kit completo com PDF
       // e respostas é Fase 1 — aqui o estado marca o que já existe).
       setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, cvHighlights: f.highlights, cvAt: new Date().toISOString(), status: y.status === 'fila' ? 'kit' : y.status } : y)))
-      if (open) { const w = window.open(); if (w) w.document.write(`<title>${f.name}</title><iframe src="${f.dataUrl}" style="border:0;position:fixed;inset:0;width:100%;height:100%"></iframe>`) }
-    } catch (e) { setErr(e.message) }
+      downloadDataUrl(f)
+      return { adapted: true, name: f.name }
+    }
+    // Sem extensão: o PDF base é o único conteúdo disponível no navegador
+    // (a vaga local não tem descrição guardada). Não vira 'kit': o PDF base
+    // não é o kit adaptado — marcá-lo mentiria para o filtro "Kit pronto".
+    const f = basePdf(resume)
+    setQueue((x) => x.map((y) => (y.id === q.id ? { ...y, cvAt: new Date().toISOString() } : y)))
+    downloadDataUrl(f)
+    return { adapted: false, name: f.name }
   }
   const job = ext.applyJob
   const lastBatchRef = useRef([]) // ids do último lote enviado por start()
@@ -220,8 +244,24 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     })
   }, [ext.installed]) // eslint-disable-line react-hooks/exhaustive-deps
   const auto = autoCfg(prefs)
-  const todayKey = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
-  const todayLog = daily?.log?.[todayKey] || {}
+  // Uso do dia: a mesma fonte da tela "Uso de hoje" (usageToday: fila +
+  // candidaturas registradas, com a contagem do servidor por cima quando
+  // disponível — igual ao UsagePanel). Antes, a linha "Envio diário" lia o
+  // log LOCAL da extensão (daily) — zerado no celular — enquanto "Uso de
+  // hoje" contava os envios reais (bug de 08/12/2026: "Envio diário" 0/35,
+  // 0/30, 0/30 contra "Uso de hoje" 1/35, 4/30, 19/30). O `daily` continua
+  // só para a "última busca" e o botão de rodar o envio (só com extensão).
+  const [serverUsed, setServerUsed] = useState(null)
+  useEffect(() => {
+    let alive = true
+    getServerUsage().then((r) => { if (alive && r.ok && r.source === 'server') setServerUsed(r.used || {}) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const usageShown = (() => {
+    const rows = usageToday({ queue, apps, prefs }).rows
+    return serverUsed ? rows.map((r) => ({ ...r, used: serverUsed[r.id] ?? r.used })) : rows
+  })()
 
   const add = async () => {
     setErr(''); setImportMsg('')
@@ -291,7 +331,12 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       } else setErr(r.message || 'Não consegui preparar a fila agora.')
       return
     }
-    const done = r.prepared ?? 0
+    // O contador e o filtro leem a fila LOCAL: a mensagem conta o que
+    // realmente mudou aqui (não o `prepared` do servidor, que inclui kits
+    // já prontos em cache e itens sem correspondente local — por isso a
+    // tela dizia "5 kits prontos" e o filtro mostrava 4, em 08/12/2026).
+    const after = applyPrepareResults(queue, r.results)
+    const sum = prepareLocalSummary(queue, after)
     // O kit foi gerado no servidor, mas o contador e o filtro leem a fila
     // LOCAL: sem refletir o resultado aqui, a vaga continuaria "Na fila" e
     // "Kit pronto" ficaria em 0 (bug de 07/12/2026). O servidor devolve
@@ -305,11 +350,16 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     const reasons = []
     if (failed.length) reasons.push(`não consegui preparar ${failed.length} vaga(s): ${failed[0].error || 'erro'}.`)
     if (skipped.length) reasons.push(`pulei ${skipped.length} vaga(s): ${skipped[0].error || 'limite diário'}.`)
-    setPrepareMsg(done > 0
-      ? `${done} kit(s) pronto(s). Abra a vaga pelo kit para candidatar.`
-      : (r.results || []).length > 0
-        ? 'Nenhum kit novo — as vagas da fila foram puladas ou falharam (veja o motivo abaixo).'
-        : 'Nenhum kit novo — a fila está vazia ou os kits já estavam prontos.')
+    const extras = []
+    if (sum.localOnly > 0) extras.push(`${sum.localOnly} vaga(s) só existe(m) neste navegador, sem kit no servidor — importe por link e prepare de novo`)
+    if (sum.stillPending > 0) extras.push(`ainda faltam ${sum.stillPending} na fila — toque em “Preparar fila” de novo para os próximos kits`)
+    const suffix = extras.length ? ` ${extras.join(' · ')}.` : ''
+    let msg
+    if (sum.newlyReady > 0) msg = `${sum.newlyReady} kit(s) pronto(s). Abra a vaga pelo kit para candidatar.`
+    else if ((r.results || []).length === 0) msg = 'Nenhum kit novo — a fila está vazia ou os kits já estavam prontos.'
+    else if (failed.length + skipped.length === 0) msg = 'Nenhum kit novo — os kits já estavam prontos.'
+    else msg = 'Nenhum kit novo — as vagas da fila foram puladas ou falharam (veja o motivo abaixo).'
+    setPrepareMsg(msg + suffix)
     if (reasons.length) setErr(reasons.join(' '))
   }
 
@@ -320,7 +370,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   }
 
   const openKit = async (q) => {
-    setKitItem(q); setKitData(null); setKitError(''); setKitLoading(true)
+    setKitItem(q); setKitData(null); setKitError(''); setKitDownloadNote(''); setKitLoading(true)
     // q.id é o id local (URL normalizada, ou '' para texto colado) — o id
     // da vaga no servidor é q.queueId (jobs.id). Sem queueId a vaga só
     // existe na fila local: não há kit no servidor para abrir, então cai
@@ -343,9 +393,22 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
 
   const downloadLocalKit = async () => {
     if (!kitItem) return
-    setErr('')
-    try { await makeCv(kitItem, true); setKitItem(null) } catch (e) { setKitError(String(e?.message || e)) }
+    setErr(''); setKitError(''); setKitDownloadNote('')
+    try {
+      const f = await makeCv(kitItem)
+      // O diálogo fica aberto com a confirmação: antes ele fechava mesmo
+      // quando nada tinha sido baixado, e o erro sumia junto (bug de 08/12/2026).
+      setKitDownloadNote(f.adapted
+        ? `PDF do kit baixado (${f.name}).`
+        : `Baixei o currículo base (${f.name}) — sem adaptação para esta vaga, porque o texto da vaga não estava disponível sem a extensão. Para o PDF adaptado, importe a vaga por link e toque em “Preparar fila”.`)
+    } catch (e) { setKitError(String(e?.message || e)) }
   }
+  // Texto de ajuda do botão de PDF no diálogo do kit: sem extensão, o botão
+  // baixa o currículo base — dizer "com o mesmo conteúdo" mentiria.
+  const localPdfHint = kitData?.pdf_url ? ''
+    : ext.installed
+      ? 'O PDF do servidor não ficou guardado (bucket “kits” ainda não configurado). O botão acima gera o PDF no seu navegador, com o mesmo conteúdo.'
+      : 'Sem a extensão, o botão acima baixa o currículo base (não adaptado para esta vaga) — o texto da vaga só está disponível com a extensão ou com o kit do servidor.'
   const pending = queue.filter((q) => (q.status === 'fila' || q.status === 'kit') && AUTO[q.platform])
   const retryable = queue.filter((q) => (q.status === 'nao-enviada' || q.status === 'voce') && AUTO[q.platform] && !q.unknownFormat)
   // Enviáveis no modo Muse: Na fila ou Kit pronto, em qualquer plataforma
@@ -436,8 +499,9 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     if (!terms.length) { setMuseSearchErr('Nenhum cargo de foco em Configurações para buscar vagas.'); return }
     const link = searchLinks(terms[0], { city: prefs.city || '', mode: prefs.remote === 'sim' ? 'remoto' : 'qualquer', easyApply: false }).find((l) => l.id === platformId)
     if (!link) return
-    const now = new Date().toISOString()
-    setMuseSearch((s) => ({ ...(s || { jobs: [], at: null, terms: [] }), platforms: { ...(s?.platforms || {}), [platformId]: { searchedAt: now, found: null } } }))
+    // A marca "buscada às" é registrada aqui (mesmo helper da aba de busca):
+    // abrir a busca já conta como buscada, mesmo que nenhuma vaga entre na fila.
+    setMuseSearch((s) => markMuseSearchOpened(s, platformId))
     window.open(link.url, '_blank', 'noopener,noreferrer')
   }
   // Vaga achada na busca entra na fila como as do Mercado (queueItem +
@@ -624,16 +688,20 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
           {museSearchErr && <p className="mt-2 text-xs text-rose-600">{museSearchErr}</p>}
           {museSearchVisible.length > 0 && (
             <ul className="mt-2 space-y-1">
-              {museSearchVisible.map((j) => {
-                const inQueue = queue.some((x) => dedupeKey(x) === dedupeKey(queueItem({ ...j, title: j.name })))
+              {museSearchVisible.map((j, i) => {
+                // Rótulo = o estado REAL da vaga na fila (não só "está na
+                // fila"): uma vaga já enviada mostrava "na fila" enquanto o
+                // filtro contava 2 e o registro dizia "Enviada" (bug de
+                // 08/12/2026 — 21 vagas rotuladas "na fila", 2 no filtro).
+                const hit = museSearchInQueue[i] || null
                 return (
                   <li key={j.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
                     <a href={j.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 underline">{cleanText(j.name)}</a>
                     {j.company ? <span className="text-slate-500">· {cleanText(j.company)}</span> : null}
                     {j.place ? <span className="text-xs text-slate-400">{j.place}</span> : null}
                     <span className="text-xs text-slate-400">{j.term}</span>
-                    {inQueue
-                      ? <span className="ml-auto text-xs font-medium text-emerald-700">na fila</span>
+                    {hit
+                      ? <span className="ml-auto text-xs font-medium text-emerald-700">{QUEUE_LABEL[hit.status] || hit.status}</span>
                       : <button onClick={() => addMuseJob(j)} title="Só adiciona esta vaga à fila — ainda não envia o currículo" className="ml-auto inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"><Plus className="h-3 w-3" aria-hidden="true" />Adicionar à fila</button>}
                   </li>
                 )
@@ -646,7 +714,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         </>
       )}
       <p className="text-xs text-slate-500">
-        Envio diário: {auto.enabled ? `ligado a partir das ${auto.hour}h — ` + AUTO_PLATFORMS.filter((p) => p.ready).map((p) => `${p.name} ${auto.platforms[p.id]?.on ? `${todayLog[p.id] || 0}/${auto.platforms[p.id].limit} hoje` : 'pausado'}`).join(' · ') : 'desligado (Configurações)'}
+        Envio diário: {auto.enabled ? `ligado a partir das ${auto.hour}h — ` + usageShown.filter((r) => r.ready).map((r) => `${r.name} ${r.on ? `${r.used}/${r.limit} hoje` : 'pausado'}`).join(' · ') : 'desligado (Configurações)'}
         {daily?.state?.lastAt && ` · última busca: ${new Date(daily.state.lastAt).toLocaleString('pt-BR')}`}
         {auto.enabled && ext.installed && <button onClick={async () => { await ext.dailyRun(); setTimeout(() => ext.applyJobGet(), 3000) }} className="ml-2 inline-flex items-center gap-1 text-sky-700 underline"><Play className="h-3 w-3" aria-hidden="true" />Rodar o envio diário agora</button>}
       </p>
@@ -811,7 +879,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         </div>
       )}
       {kitItem && (
-        <JobKit job={kitItem} kit={kitData} loading={kitLoading} error={kitError} onClose={() => setKitItem(null)}
+        <JobKit job={kitItem} kit={kitData} loading={kitLoading} error={kitError} notice={kitDownloadNote} localPdfHint={localPdfHint} onClose={() => setKitItem(null)}
           onOpenJob={() => { markOpened(kitItem); window.open(kitItem.url, '_blank', 'noopener,noreferrer') }}
           onDownloadLocal={downloadLocalKit} />
       )}

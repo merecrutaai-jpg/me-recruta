@@ -242,6 +242,7 @@ export default function Generate({ resume, prefs, skills, setSkills, result, set
           kit={{ ...(focusOpen.kit || {}), match_score: focusOpen.match_score ?? focusOpen.kit?.match_score ?? null, pdf_url: focusOpen.pdf_url || null }}
           loading={false}
           error=""
+          localPdfHint="O PDF do servidor não ficou guardado (bucket “kits” ainda não configurado). O botão acima gera o PDF no seu navegador, com o mesmo conteúdo."
           onClose={() => setFocusOpen(null)}
           onDownloadLocal={downloadLocalFocusPdf}
         />
