@@ -3,6 +3,7 @@ import { linkedinAdvice, focusRole } from './linkedinAdvice'
 import SkillsPanel from './SkillsPanel'
 import CathoPanel from './CathoPanel'
 import { RECONCILE_PLATFORMS } from './ReconcilePanel'
+import { confirmLogin, clearLoginConfirm } from './loginConfirm'
 
 const LEVEL = {
   atencao: { label: 'Atenção', cls: 'border-red-200 bg-red-50', dot: 'bg-red-500' },
@@ -47,8 +48,24 @@ export default function PlatformDetail({ platform, status, ext, prefs, setPrefs,
               Vaga de foco: {focus ? <strong className="text-slate-800">{focus}</strong> : <button onClick={() => goTo('Configurações')} className="font-medium text-sky-700 underline">definir nas Configurações</button>}
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              {!ext.installed ? 'Extensão não instalada' : status.known ? (status.logged ? `Logado${status.account ? ` como ${status.account}` : ''} · ${status.when}` : 'Não logado') : 'Login ainda não verificado'}
+              {status.manual ? `Logado (confirmado por você) · ${status.when}`
+                : !ext.installed ? 'Extensão não instalada'
+                : status.known ? (status.logged ? `Logado${status.account ? ` como ${status.account}` : ''} · ${status.when}` : 'Não logado')
+                : 'Login ainda não verificado'}
             </p>
+            {!status.known && (
+              <button type="button" onClick={() => setPrefs((prev) => confirmLogin(prev, platform.id))}
+                title="O Painel não detecta o login nesta plataforma: confirme você mesma que já entrou no site"
+                className="mt-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                Já estou logada no {platform.name}
+              </button>
+            )}
+            {status.manual && (
+              <button type="button" onClick={() => setPrefs((prev) => clearLoginConfirm(prev, platform.id))}
+                className="mt-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-500 hover:bg-slate-50">
+                Remover confirmação
+              </button>
+            )}
           </div>
           <button onClick={onClose} aria-label="Fechar" className="grid h-9 w-9 place-items-center rounded-lg text-xl text-slate-500 hover:bg-slate-100">×</button>
         </header>
