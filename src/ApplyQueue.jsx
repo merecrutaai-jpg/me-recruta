@@ -11,7 +11,7 @@ import UsagePanel from './Usage'
 import JobKit from './JobKit'
 import MuseProfile from './MuseProfile'
 import MuseDailyPrompt from './MuseDailyPrompt'
-import { importJob, prepareQueue, getKit, getServerUsage } from './kitApi'
+import { importJob, prepareQueue, getKit, getServerUsage, listFocus } from './kitApi'
 import { fetchGupyResults, collectMuseJobs } from './market'
 import { searchLinks } from './searchLinks'
 import { matchScore } from '../lib/kit.js'
@@ -22,11 +22,12 @@ import {
   confirmOutcome, appRecord, queueCounts, paginate, learnAnswer,
   applyPrepareResults, SENDING_NOTE, isStuckSending, recoverStuckSending, missingBatchResults,
   usageToday, markMuseSearchOpened, prepareLocalSummary, lastRunLabel,
-  platformFromUrl, isTestJob, validExternalUrl, externalAppRecord, externalDuplicate,
+  isTestJob, validExternalUrl, externalAppRecord, externalDuplicate,
   MUSE_ROUND_KEY, MUSE_STOP_REASONS, museSendable, startMuseRound, museRoundProgress,
   advanceMuseRound, stopMuseRound, museStopItem,
   MUSE_SEARCH_KEY, MUSE_SEARCH_PLATFORMS, museSearchTerms, confirmMuseSent,
-  MUSE_PROFILE_KEY,
+  MUSE_PROFILE_KEY, queueItem,
+  BUSCAR_VAGAS_BATCH_KEY, BUSCAR_VAGAS_PEDIDO_KEY, startSearchBatch, batchLabel,
 } from './queue'
 import { buildServerSentKit, buildLocalSentKit, isValidSentKitRef, attachSentKit, attachSentKitToApp, sentKitLabel, pickSentKitSource } from './sentKit'
 
@@ -37,14 +38,6 @@ import { buildServerSentKit, buildLocalSentKit, isValidSentKitRef, attachSentKit
 export const QUEUE_KEY = 'er.applyQueue'
 const PAGE_SIZE = 10
 const AUTO = { catho: /^https:\/\/www\.catho\.com\.br\/vagas\/[^/]+\/\d+\/?$/, linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/?$/, indeed: /^https:\/\/[a-z]{2,3}\.indeed\.com\/(viewjob|rc\/clk)\?/, gupy: /^https:\/\/[a-z0-9-]+\.gupy\.io\/job\// }
-
-export function queueItem({ url, title, company, modes, platform, queueId }) {
-  const u = normalizeUrl(url)
-  const plat = platform || platformFromUrl(u)
-  // queueId (Fase 3): o id da vaga no servidor (jobs.id). Sem ele a extensão
-  // não consegue confirmar o envio pela API — o registro fica só local.
-  return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString(), ...(queueId ? { queueId } : {}) }
-}
 
 export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume, onEditBankAnswer }) {
   const [queueRaw, setQueue] = useStored(QUEUE_KEY, [])
@@ -94,6 +87,25 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
   const [museSearch, setMuseSearch] = useStored(MUSE_SEARCH_KEY, { jobs: [], at: null, terms: [] })
   const [museSearchBusy, setMuseSearchBusy] = useState(false)
   const [museSearchErr, setMuseSearchErr] = useState('')
+  // Buscar vagas — nova fila (12/2026): o resumo do último lote iniciado
+  // (persistido como o resto da fila) e o pedido vindo de "Gerar perfis"
+  // (cargo para buscar ao abrir Candidaturas). O lote é só um marcador
+  // dentro da fila única — a fila antiga nunca é apagada.
+  const [buscarVagasBatch, setBuscarVagasBatch] = useStored(BUSCAR_VAGAS_BATCH_KEY, null)
+  const [buscarVagasPedido, setBuscarVagasPedido] = useStored(BUSCAR_VAGAS_PEDIDO_KEY, null)
+  const pedidoConsumidoRef = useRef(false)
+  // Só para o texto da seção: se já existe currículo de foco gerado.
+  // Erro ou tabelas não aplicadas = nenhum perfil (false).
+  const [hasFocus, setHasFocus] = useState(false)
+  useEffect(() => {
+    let alive = true
+    listFocus().then((r) => {
+      if (!alive) return
+      if (r.ok && Array.isArray(r.items)) setHasFocus(r.items.some((x) => x?.has_kit))
+    }).catch(() => { /* erro vira false */ })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // Modo Muse: análise de perfil por plataforma (registrada pelo Muse ao
   // navegar; persistida como o resto da fila).
   const [museProfile, setMuseProfile] = useStored(MUSE_PROFILE_KEY, {})
@@ -617,11 +629,15 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     }
     setMuseRound(stopMuseRound(museRound, reason || 'manual'))
   }
-  // Modo Muse: buscar vagas novas no servidor (só Gupy, sem extensão) pelos
-  // cargos de foco. Sem busca automática ao abrir o app e sem cron: só no
-  // botão "Buscar novas vagas". A Catho não é consultada sem a extensão.
-  const searchMuseJobs = async () => {
-    const terms = museSearchTerms(prefs)
+  // Buscar vagas — nova fila (12/2026): busca vagas novas da Gupy pelo
+  // servidor e inicia um lote marcado na fila (sem apagar a fila antiga).
+  // Sem busca automática ao abrir o app e sem cron: só no botão "Buscar
+  // vagas" ou no pedido vindo de "Gerar perfis". termsOverride busca só
+  // aquele cargo (pedido de "Gerar perfis"); sem ele, usa os cargos de
+  // foco de Configurações. Sem vagas novas, mantém o erro atual e não
+  // cria lote.
+  const searchNewBatch = async (termsOverride) => {
+    const terms = termsOverride?.length ? termsOverride : museSearchTerms(prefs)
     if (!terms.length) { setMuseSearchErr('Nenhum cargo de foco em Configurações para buscar vagas.'); return }
     setMuseSearchErr(''); setMuseSearchBusy(true)
     try {
@@ -630,10 +646,27 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       const jobs = collectMuseJobs(results, modes)
       const now = new Date().toISOString()
       setMuseSearch((s) => ({ jobs, at: now, terms, platforms: { ...(s?.platforms || {}), gupy: { searchedAt: now, found: jobs.length } } }))
-      if (!jobs.length) setMuseSearchErr('Nenhuma vaga nova da Gupy para os seus cargos de foco.')
-    } catch (e) { setMuseSearchErr(String(e?.message || e)) }
-    setMuseSearchBusy(false)
+      if (!jobs.length) { setMuseSearchErr('Nenhuma vaga nova da Gupy para os seus cargos de foco.'); return }
+      const { items, batch } = startSearchBatch({ jobs, queue, apps, excluded, modes, terms, now })
+      if (!items.length) { setMuseSearchErr('Nenhuma vaga nova para a fila — as encontradas já estavam na fila, já foram enviadas, são de empresas excluídas ou é a vaga de teste.'); return }
+      setQueue((q) => upsertQueueItems(q, items))
+      setBuscarVagasBatch(batch)
+    } catch (e) { setMuseSearchErr(String(e?.message || e)) } finally { setMuseSearchBusy(false) }
   }
+  // Modo Muse: buscar vagas novas no servidor (só Gupy, sem extensão) pelos
+  // cargos de foco. Sem busca automática ao abrir o app e sem cron: só no
+  // botão "Buscar novas vagas". A Catho não é consultada sem a extensão.
+  const searchMuseJobs = () => searchNewBatch()
+  // Pedido vindo de "Gerar perfis" (12/2026): ao abrir Candidaturas com
+  // um cargo pedido, limpa o pedido e busca só aquele cargo. Nada de busca
+  // automática ao abrir sem pedido.
+  useEffect(() => {
+    if (pedidoConsumidoRef.current || !buscarVagasPedido?.role) return
+    pedidoConsumidoRef.current = true
+    setBuscarVagasPedido(null)
+    searchNewBatch([buscarVagasPedido.role])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buscarVagasPedido])
   // Busca pelo navegador (Catho, LinkedIn, Indeed, Sólides, Glassdoor):
   // abre a busca da plataforma com o cargo principal de foco, numa nova
   // aba, para o Muse ler os resultados e adicionar as vagas à fila. O
@@ -767,6 +800,70 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm"><RotateCcw className="h-4 w-4" aria-hidden="true" />Tentar de novo as que falharam ({retryable.length})</button>}
         </div>
       </div>
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <h3 className="text-sm font-medium">Buscar vagas</h3>
+        <p className="mt-1 text-xs text-slate-500">Busca vagas novas para os seus cargos de foco — os mesmos dos currículos em “Gerar perfis” — só remotas, e inicia uma nova fila de candidaturas sem apagar a fila atual. A Gupy é buscada direto pelo servidor; as outras plataformas, abrindo a busca no site, com o seu login. Você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
+        <p className="mt-1 text-xs text-slate-500">{hasFocus ? 'Usando os cargos dos currículos de foco já gerados em “Gerar perfis”.' : 'Nenhum currículo de foco foi gerado ainda em “Gerar perfis” — a busca usa os cargos de foco de Configurações.'}</p>
+        <p className="mt-1 text-xs text-slate-500">{museSearchTerms(prefs).length ? `Cargos buscados: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'}</p>
+        <p className="mt-1 text-xs text-slate-500">Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides e Glassdoor pelo navegador (abre a busca no site, com o seu login).</p>
+        {!!prefs.lusofonoSearch && <p className="mt-1 text-xs text-slate-500">Escopo lusófono ligado (Configurações): LinkedIn, Indeed e Glassdoor miram Portugal (prioritário) e os demais países de língua portuguesa, só remoto; Gupy, Catho e Sólides são plataformas brasileiras e continuam buscando só no Brasil.</p>}
+        <button disabled={museSearchBusy || !museSearchTerms(prefs).length} onClick={() => searchNewBatch()} title={museSearchTerms(prefs).length ? `Buscar vagas novas para: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+          <Play className="h-4 w-4" aria-hidden="true" />
+          {museSearchBusy ? 'Buscando…' : 'Buscar vagas'}
+        </button>
+        {buscarVagasBatch && <p className="mt-2 text-sm text-emerald-700">{batchLabel(buscarVagasBatch)} — toque em “Preparar fila” para gerar os kits.</p>}
+        <ul className="mt-3 space-y-1">
+          {MUSE_SEARCH_PLATFORMS.map((p) => {
+            const name = PLATFORMS.find((x) => x.id === p.id)?.name || p.id
+            const st = (museSearch?.platforms || {})[p.id] || {}
+            const inQueue = queue.filter((x) => x.platform === p.id && (x.status === 'fila' || x.status === 'kit')).length
+            return (
+              <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                <span className="font-medium">{name}</span>
+                <span className="text-xs text-slate-500">{p.via === 'servidor' ? 'via servidor' : 'pelo navegador — precisa do login'}</span>
+                <span className="text-xs text-slate-400">{st.searchedAt ? `buscada às ${new Date(st.searchedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${p.via === 'servidor' && typeof st.found === 'number' ? ` · ${st.found} encontrada${st.found !== 1 ? 's' : ''}` : ''}` : 'ainda não buscada'}</span>
+                <span className="text-xs text-slate-400">· {inQueue} enviável{inQueue !== 1 ? 'eis' : ''} com o Muse</span>
+                {p.via === 'servidor' ? (
+                  <button disabled={museSearchBusy} onClick={searchMuseJobs} title={museSearchTerms(prefs).length ? `Buscar vagas novas da Gupy para: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+                    <Play className="h-3 w-3" aria-hidden="true" />
+                    {museSearchBusy ? 'Buscando…' : 'Buscar novas vagas'}
+                  </button>
+                ) : (
+                  <button onClick={() => openMuseSearch(p.id)} title={museSearchTerms(prefs).length ? `Abrir a busca da ${name} para ${museSearchTerms(prefs)[0]} — o Muse lê os resultados e adiciona as vagas à fila` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="ml-auto inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+                    Abrir busca
+                  </button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+        {museSearch?.at && <p className="mt-2 text-xs text-slate-500">Busca → fila → kit → envio: {museSearchCounts.found} encontrada{museSearchCounts.found !== 1 ? 's' : ''} · {museSearchCounts.fila} na fila · {museSearchCounts.kit} com kit pronto · {museSearchCounts.sendable} enviáveis com o Muse · buscada em {new Date(museSearch.at).toLocaleString('pt-BR')}</p>}
+        {museSearchHidden > 0 && <p className="mt-1 text-xs text-slate-500">{museSearchHidden} vaga{museSearchHidden !== 1 ? 's' : ''} de empresas da sua lista de exclusão não aparece{museSearchHidden !== 1 ? 'm' : ''} aqui.</p>}
+        {museSearchCounts.fila + museSearchCounts.kit > 0 && <p className="mt-2 text-xs text-slate-500">Depois de adicionar, toque em “Preparar fila” para gerar o kit — aí a vaga entra na rodada do Muse.</p>}
+        {museSearchErr && <p className="mt-2 text-xs text-rose-600">{museSearchErr}</p>}
+        {museSearchVisible.length > 0 && (
+          <ul className="mt-2 space-y-1">
+            {museSearchVisible.map((j, i) => {
+              // Rótulo = o estado REAL da vaga na fila (não só "está na
+              // fila"): uma vaga já enviada mostrava "na fila" enquanto o
+              // filtro contava 2 e o registro dizia "Enviada" (bug de
+              // 08/12/2026 — 21 vagas rotuladas "na fila", 2 no filtro).
+              const hit = museSearchInQueue[i] || null
+              return (
+                <li key={j.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                  <a href={j.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 underline">{cleanText(j.name)}</a>
+                  {j.company ? <span className="text-slate-500">· {cleanText(j.company)}</span> : null}
+                  {j.place ? <span className="text-xs text-slate-400">{j.place}</span> : null}
+                  <span className="text-xs text-slate-400">{j.term}</span>
+                  {hit
+                    ? <span className="ml-auto text-xs font-medium text-emerald-700">{QUEUE_LABEL[hit.status] || hit.status}</span>
+                    : <button onClick={() => addMuseJob(j)} title="Só adiciona esta vaga à fila — ainda não envia o currículo" className="ml-auto inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"><Plus className="h-3 w-3" aria-hidden="true" />Adicionar à fila</button>}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
       {museActive && museCurrent && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
           <p className="text-sm font-medium text-emerald-900">Enviando com a ajuda do Muse — {museProgress.sent} de {museProgress.total} enviada{museProgress.total !== 1 ? 's' : ''}</p>
@@ -799,63 +896,6 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       )}
       {!ext.installed && (
         <>
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <h3 className="text-sm font-medium">Buscar novas vagas com a ajuda do Muse</h3>
-          <p className="mt-1 text-xs text-slate-500">O Muse busca vagas novas nas 6 plataformas pelos seus cargos de foco: a Gupy, direto pelo servidor; as outras, abrindo a busca no site, com o seu login. Você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
-          <p className="mt-1 text-xs text-slate-500">Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides e Glassdoor pelo navegador (abre a busca no site, com o seu login).</p>
-          {!!prefs.lusofonoSearch && <p className="mt-1 text-xs text-slate-500">Escopo lusófono ligado (Configurações): LinkedIn, Indeed e Glassdoor miram Portugal (prioritário) e os demais países de língua portuguesa, só remoto; Gupy, Catho e Sólides são plataformas brasileiras e continuam buscando só no Brasil.</p>}
-          <ul className="mt-3 space-y-1">
-            {MUSE_SEARCH_PLATFORMS.map((p) => {
-              const name = PLATFORMS.find((x) => x.id === p.id)?.name || p.id
-              const st = (museSearch?.platforms || {})[p.id] || {}
-              const inQueue = queue.filter((x) => x.platform === p.id && (x.status === 'fila' || x.status === 'kit')).length
-              return (
-                <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                  <span className="font-medium">{name}</span>
-                  <span className="text-xs text-slate-500">{p.via === 'servidor' ? 'via servidor' : 'pelo navegador — precisa do login'}</span>
-                  <span className="text-xs text-slate-400">{st.searchedAt ? `buscada às ${new Date(st.searchedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${p.via === 'servidor' && typeof st.found === 'number' ? ` · ${st.found} encontrada${st.found !== 1 ? 's' : ''}` : ''}` : 'ainda não buscada'}</span>
-                  <span className="text-xs text-slate-400">· {inQueue} enviável{inQueue !== 1 ? 'eis' : ''} com o Muse</span>
-                  {p.via === 'servidor' ? (
-                    <button disabled={museSearchBusy} onClick={searchMuseJobs} title={museSearchTerms(prefs).length ? `Buscar vagas novas da Gupy para: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
-                      <Play className="h-3 w-3" aria-hidden="true" />
-                      {museSearchBusy ? 'Buscando…' : 'Buscar novas vagas'}
-                    </button>
-                  ) : (
-                    <button onClick={() => openMuseSearch(p.id)} title={museSearchTerms(prefs).length ? `Abrir a busca da ${name} para ${museSearchTerms(prefs)[0]} — o Muse lê os resultados e adiciona as vagas à fila` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="ml-auto inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
-                      Abrir busca
-                    </button>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-          {museSearch?.at && <p className="mt-2 text-xs text-slate-500">Busca → fila → kit → envio: {museSearchCounts.found} encontrada{museSearchCounts.found !== 1 ? 's' : ''} · {museSearchCounts.fila} na fila · {museSearchCounts.kit} com kit pronto · {museSearchCounts.sendable} enviáveis com o Muse · buscada em {new Date(museSearch.at).toLocaleString('pt-BR')}</p>}
-          {museSearchHidden > 0 && <p className="mt-1 text-xs text-slate-500">{museSearchHidden} vaga{museSearchHidden !== 1 ? 's' : ''} de empresas da sua lista de exclusão não aparece{museSearchHidden !== 1 ? 'm' : ''} aqui.</p>}
-          {museSearchCounts.fila + museSearchCounts.kit > 0 && <p className="mt-2 text-xs text-slate-500">Depois de adicionar, toque em “Preparar fila” para gerar o kit — aí a vaga entra na rodada do Muse.</p>}
-          {museSearchErr && <p className="mt-2 text-xs text-rose-600">{museSearchErr}</p>}
-          {museSearchVisible.length > 0 && (
-            <ul className="mt-2 space-y-1">
-              {museSearchVisible.map((j, i) => {
-                // Rótulo = o estado REAL da vaga na fila (não só "está na
-                // fila"): uma vaga já enviada mostrava "na fila" enquanto o
-                // filtro contava 2 e o registro dizia "Enviada" (bug de
-                // 08/12/2026 — 21 vagas rotuladas "na fila", 2 no filtro).
-                const hit = museSearchInQueue[i] || null
-                return (
-                  <li key={j.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                    <a href={j.url} target="_blank" rel="noreferrer" className="font-medium text-sky-700 underline">{cleanText(j.name)}</a>
-                    {j.company ? <span className="text-slate-500">· {cleanText(j.company)}</span> : null}
-                    {j.place ? <span className="text-xs text-slate-400">{j.place}</span> : null}
-                    <span className="text-xs text-slate-400">{j.term}</span>
-                    {hit
-                      ? <span className="ml-auto text-xs font-medium text-emerald-700">{QUEUE_LABEL[hit.status] || hit.status}</span>
-                      : <button onClick={() => addMuseJob(j)} title="Só adiciona esta vaga à fila — ainda não envia o currículo" className="ml-auto inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"><Plus className="h-3 w-3" aria-hidden="true" />Adicionar à fila</button>}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
         <MuseDailyPrompt prefs={prefs} />
         <MuseProfile museProfile={museProfile} setMuseProfile={setMuseProfile} prefs={prefs} />
         </>
@@ -963,6 +1003,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
                       </span>
                       <span className="relative flex flex-wrap items-center gap-2">
                         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${QUEUE_TONE[q.status] || QUEUE_TONE.fila}`}>{QUEUE_LABEL[q.status] || q.status}</span>
+                        {q.batchId && buscarVagasBatch && q.batchId === buscarVagasBatch.id && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">nova fila</span>}
                         <button aria-haspopup="menu" aria-expanded={openMenuId === q.id} onClick={() => setOpenMenuId(openMenuId === q.id ? null : q.id)} className="rounded border border-slate-300 px-2 py-0.5 text-xs font-medium">Ações</button>
                         {openMenuId === q.id && (
                           <>

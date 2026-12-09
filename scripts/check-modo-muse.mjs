@@ -127,7 +127,7 @@ check('busca: sem cargo de foco não há busca (negativo)', museSearchTerms({}).
 check('busca: mais de 12 cargos vira 12', museSearchTerms({ roles: Array.from({ length: 15 }, (_, i) => `Cargo ${i + 1}`).join(',') }).length === 12)
 check('busca: chave MUSE_SEARCH_KEY exportada em queue.js', MUSE_SEARCH_KEY === 'er.museSearch')
 check('busca: ApplyQueue usa useStored com a chave da busca', /useStored\(MUSE_SEARCH_KEY, \{ jobs: \[\], at: null, terms: \[\] \}\)/.test(aq))
-check('busca: seção "Buscar novas vagas com a ajuda do Muse" só sem extensão', /\{!ext\.installed && \(\n\s*<>\n\s*<div className="rounded-xl border border-slate-200 bg-slate-50 p-4">\n\s*<h3 className="text-sm font-medium">Buscar novas vagas com a ajuda do Muse<\/h3>/.test(aq))
+check('busca: seção "Buscar vagas" no topo, com ou sem extensão (12/2026: saiu do bloco só-sem-extensão)', /<h3 className="text-sm font-medium">Buscar vagas<\/h3>/.test(aq) && aq.indexOf('Buscar vagas</h3>') < aq.indexOf('{!ext.installed && ('))
 check('busca: botão "Buscar novas vagas" chama searchMuseJobs', /onClick=\{searchMuseJobs\}/.test(aq) && /\{museSearchBusy \? 'Buscando…' : 'Buscar novas vagas'\}/.test(aq))
 check('busca: sem busca automática ao abrir (negativo)', (aq.match(/searchMuseJobs/g) || []).length === 2 && !/useEffect\([^)]*searchMuseJobs/.test(aq))
 check('busca: busca usa os termos do museSearchTerms', /const terms = museSearchTerms\(prefs\)/.test(aq))
