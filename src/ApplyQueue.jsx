@@ -667,7 +667,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
     searchNewBatch([buscarVagasPedido.role])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [buscarVagasPedido])
-  // Busca pelo navegador (Catho, LinkedIn, Indeed, Sólides, Glassdoor):
+  // Busca pelo navegador (Catho, LinkedIn, Indeed, Sólides, Glassdoor, Jobbol):
   // abre a busca da plataforma com o cargo principal de foco, numa nova
   // aba, para o Muse ler os resultados e adicionar as vagas à fila. O
   // servidor não busca nessas plataformas: Catho e Glassdoor bloqueiam o
@@ -805,8 +805,8 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
         <p className="mt-1 text-xs text-slate-500">Busca vagas novas para os seus cargos de foco — os mesmos dos currículos em “Gerar perfis” — só remotas, e inicia uma nova fila de candidaturas sem apagar a fila atual. A Gupy é buscada direto pelo servidor; as outras plataformas, abrindo a busca no site, com o seu login. Você adiciona à fila, prepara o kit e envia com a ajuda do Muse. A busca é só quando você toca no botão — não há busca automática ao abrir o app.</p>
         <p className="mt-1 text-xs text-slate-500">{hasFocus ? 'Usando os cargos dos currículos de foco já gerados em “Gerar perfis”.' : 'Nenhum currículo de foco foi gerado ainda em “Gerar perfis” — a busca usa os cargos de foco de Configurações.'}</p>
         <p className="mt-1 text-xs text-slate-500">{museSearchTerms(prefs).length ? `Cargos buscados: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'}</p>
-        <p className="mt-1 text-xs text-slate-500">Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides e Glassdoor pelo navegador (abre a busca no site, com o seu login).</p>
-        {!!prefs.lusofonoSearch && <p className="mt-1 text-xs text-slate-500">Escopo lusófono ligado (Configurações): LinkedIn, Indeed e Glassdoor miram Portugal (prioritário) e os demais países de língua portuguesa, só remoto; Gupy, Catho e Sólides são plataformas brasileiras e continuam buscando só no Brasil.</p>}
+        <p className="mt-1 text-xs text-slate-500">Como a busca é feita: Gupy via servidor; Catho, LinkedIn, Indeed, Sólides, Glassdoor e Jobbol pelo navegador (abre a busca no site, com o seu login).</p>
+        {!!prefs.lusofonoSearch && <p className="mt-1 text-xs text-slate-500">Escopo lusófono ligado (Configurações): LinkedIn, Indeed e Glassdoor miram Portugal (prioritário) e os demais países de língua portuguesa, só remoto; Gupy, Catho, Sólides e Jobbol são plataformas brasileiras e continuam buscando só no Brasil.</p>}
         <button disabled={museSearchBusy || !museSearchTerms(prefs).length} onClick={() => searchNewBatch()} title={museSearchTerms(prefs).length ? `Buscar vagas novas para: ${museSearchTerms(prefs).join(', ')}` : 'Nenhum cargo de foco em Configurações para buscar vagas.'} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
           <Play className="h-4 w-4" aria-hidden="true" />
           {museSearchBusy ? 'Buscando…' : 'Buscar vagas'}
@@ -913,7 +913,7 @@ export default function ApplyQueue({ ext, prefs, setPrefs, apps, setApps, resume
       </div>
       {importMode === 'link' ? (
         <div className="flex gap-2">
-          <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Cole o link de uma vaga da Catho, LinkedIn, Indeed ou Glassdoor (ou adicione pela tela Mercado)"
+          <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Cole o link de uma vaga da Catho, LinkedIn, Indeed, Glassdoor ou Jobbol (ou adicione pela tela Mercado)"
             className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900" />
           <button onClick={add} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">Adicionar à fila</button>
         </div>

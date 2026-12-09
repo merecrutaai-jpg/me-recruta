@@ -88,7 +88,8 @@ export function platformFromUrl(raw) {
     : /linkedin\.com/.test(u) ? 'linkedin'
     : /indeed\.com/.test(u) ? 'indeed'
     : /solides/.test(u) ? 'solides'
-    : /glassdoor\.com/.test(u) ? 'glassdoor' : 'outra'
+    : /glassdoor\.com/.test(u) ? 'glassdoor'
+    : /jobbol\.com\.br/.test(u) ? 'jobbol' : 'outra'
 }
 
 // Item da fila a partir de uma vaga achada (busca, Mercado, envio diário):
@@ -417,7 +418,7 @@ export function learnAnswer(question, answer) {
 // Modo Muse (celular sem extensão, 07/12/2026): rodada guiada em que o Muse
 // abre cada vaga no navegador, preenche com o kit, anexa o PDF e confirma.
 // Não depende da extensão nem do `ready` das plataformas: todas entram
-// (Catho, LinkedIn, Indeed, Gupy, Sólides e Glassdoor), sempre no fluxo
+// (Catho, LinkedIn, Indeed, Gupy, Sólides, Glassdoor e Jobbol), sempre no fluxo
 // manual (kit + abrir vaga). Puro e testável em Node, como o resto deste
 // módulo. O estado da rodada vive em `localStorage` (`er.museRound`,
 // sincronizado com a conta via `user_state` como o resto da fila).
@@ -490,11 +491,12 @@ export function museSearchTerms(prefs) {
   return [...new Set(roles)].slice(0, 12)
 }
 
-// Busca nas 6 plataformas no Modo Muse (07/12/2026): só a Gupy é buscada
-// pelo servidor (a API pública aceita o datacenter); as outras 5 são
-// buscadas pelo navegador, abrindo a busca do site com o login da usuária
-// — Catho e Glassdoor bloqueiam o datacenter (403 provado por probe) e
-// LinkedIn, Indeed e Sólides não têm busca no servidor.
+// Busca nas 7 plataformas no Modo Muse (07/12/2026, +Jobbol em 09/12/2026):
+// só a Gupy é buscada pelo servidor (a API pública aceita o datacenter);
+// as outras 6 são buscadas pelo navegador, abrindo a busca do site com o
+// login da usuária — Catho, Glassdoor e Jobbol bloqueiam o datacenter (403
+// provado por probe: Catho e Glassdoor em 07/12/2026, Jobbol em 09/12/2026
+// com desafio Cloudflare) e LinkedIn, Indeed e Sólides não têm busca no servidor.
 export const MUSE_SEARCH_PLATFORMS = [
   { id: 'gupy', via: 'servidor' },
   { id: 'catho', via: 'navegador' },
@@ -502,6 +504,7 @@ export const MUSE_SEARCH_PLATFORMS = [
   { id: 'indeed', via: 'navegador' },
   { id: 'solides', via: 'navegador' },
   { id: 'glassdoor', via: 'navegador' },
+  { id: 'jobbol', via: 'navegador' },
 ]
 
 // Marca uma plataforma como buscada no Modo Muse (08/12/2026): registra
@@ -628,7 +631,7 @@ export function museDailyPrompt(prefs) {
     .replace('só remotas no Brasil', `só remotas em países de língua portuguesa (${lusofonoCountriesText()})`)
     .replace('a pretensão salarial é R$ 15.000', 'a pretensão salarial no Brasil é R$ 15.000')} ${LUSOFONO_SALARY_RULE}`
 }
-export const MUSE_DAILY_PROMPT = `Use o Me Recruta (https://me-recruta.pages.dev/) com a minha conta para buscar vagas e enviar currículos hoje. Entre nas plataformas LinkedIn, Catho, Gupy, Indeed, Sólides e Glassdoor com os logins já salvos no navegador do celular e confira se estou logada em cada uma. Busque vagas novas nos meus cargos de foco das Configurações, só remotas no Brasil. Adicione as novas à fila, prepare a fila para gerar os kits e envie os currículos com a ajuda do Muse, marcando cada vaga como enviada só depois de confirmar o envio no site da plataforma. Repita isso todos os dias. Regras: nunca envie a vaga fictícia de teste; nunca invente dados ou competências — use só o currículo e o banco de respostas; o meu nível de inglês é básico a intermediário (nunca responda Avançado, C1 nem cite Duolingo); a pretensão salarial é R$ 15.000 e aceito acima de R$ 6.000; se a vaga pedir teste ou verificação, ou tiver pergunta sem resposta no kit ou no banco, pare a vaga e me avise qual é a pergunta.`
+export const MUSE_DAILY_PROMPT = `Use o Me Recruta (https://me-recruta.pages.dev/) com a minha conta para buscar vagas e enviar currículos hoje. Entre nas plataformas LinkedIn, Catho, Gupy, Indeed, Sólides, Glassdoor e Jobbol com os logins já salvos no navegador do celular e confira se estou logada em cada uma. Busque vagas novas nos meus cargos de foco das Configurações, só remotas no Brasil. Adicione as novas à fila, prepare a fila para gerar os kits e envie os currículos com a ajuda do Muse, marcando cada vaga como enviada só depois de confirmar o envio no site da plataforma. Repita isso todos os dias. Regras: nunca envie a vaga fictícia de teste; nunca invente dados ou competências — use só o currículo e o banco de respostas; o meu nível de inglês é básico a intermediário (nunca responda Avançado, C1 nem cite Duolingo); a pretensão salarial é R$ 15.000 e aceito acima de R$ 6.000; se a vaga pedir teste ou verificação, ou tiver pergunta sem resposta no kit ou no banco, pare a vaga e me avise qual é a pergunta.`
 
 // O prompt diário pode ser compartilhado? (Web Share API, 08/12/2026):
 // o navegador precisa ter navigator.share; quando existe canShare, ele

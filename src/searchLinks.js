@@ -7,7 +7,7 @@
 // Escopo lusófono (08/12/2026): com f.lusofono, LinkedIn, Indeed e Glassdoor
 // passam a mirar Portugal — prioritário, único país lusófono com busca por
 // URL nos três sites — sempre remoto no sentido do escopo (a modalidade
-// continua vindo de f.mode). Gupy, Catho e Sólides são plataformas
+// continua vindo de f.mode). Gupy, Catho, Sólides e Jobbol são plataformas
 // brasileiras e continuam só no Brasil, com as mesmas URLs. Os demais países
 // lusófonos (Angola, Moçambique, Cabo Verde, Guiné-Bissau, São Tomé e
 // Príncipe, Timor-Leste) entram pelo prompt diário: o Muse estende a busca
@@ -16,6 +16,13 @@
 // (IN195 = Portugal; KO9 = início da palavra-chave depois do prefixo
 // "portugal-"; n = tamanho de "portugal-<slug>"), conferido nas páginas
 // indexadas do Glassdoor para Portugal. Indeed PT: pt.indeed.com.
+//
+// Jobbol (09/12/2026): canal /home-office com ?cargo= — o probe conferiu
+// que a página honra o cargo e já vem com o filtro "Modalidade Remota"
+// ativo. A cidade NÃO vai na URL: o canal é nacional e as vagas remotas
+// listam várias cidades; passar a cidade da usuária estreitaria a busca
+// sem motivo (o padrão de busca remota do módulo é escopo nacional, como
+// LinkedIn location=Brasil e Indeed l=Remoto).
 
 const enc = encodeURIComponent
 const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -49,5 +56,6 @@ export function searchLinks(term, f) {
     { id: 'indeed', name: 'Indeed', url: indeed },
     { id: 'solides', name: 'Sólides', url: `https://vagas.solides.com.br/vagas/todos/${slug(term)}` },
     { id: 'glassdoor', name: 'Glassdoor', url: glassdoor },
+    { id: 'jobbol', name: 'Jobbol', url: `https://www.jobbol.com.br/home-office?cargo=${enc(term)}` },
   ]
 }

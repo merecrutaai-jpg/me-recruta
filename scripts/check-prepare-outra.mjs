@@ -37,7 +37,7 @@ Competências: atendimento ao cliente, organização`
 const parsed = await parseRawJobText(PASTED)
 check('texto colado nasce com platform outra', parsed.platform === 'outra', parsed.platform)
 const frontLimits = Object.fromEntries(AUTO_PLATFORMS.map((p) => [p.id, p.limit]))
-check('front só manda as 6 plataformas conhecidas', frontLimits.outra === undefined && Object.keys(frontLimits).length === 6, JSON.stringify(frontLimits))
+check('front só manda as 7 plataformas conhecidas', frontLimits.outra === undefined && Object.keys(frontLimits).length === 7, JSON.stringify(frontLimits))
 check('DEFAULT_LIMITS também não tem outra', DEFAULT_LIMITS.outra === undefined, JSON.stringify(DEFAULT_LIMITS))
 
 // 2. A correção no servidor: "sem limite" usa o padrão, nunca 0.
