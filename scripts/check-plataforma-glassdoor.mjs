@@ -33,10 +33,10 @@ check('Glassdoor em PLATFORMS', !!gd && gd.name === 'Glassdoor', JSON.stringify(
 check('Glassdoor com cor distinta', !!gd && typeof gd.color === 'string' && gd.color.startsWith('bg-') && PLATFORMS.filter((p) => p.color === gd.color).length === 1, gd?.color || '')
 check('Glassdoor com login/jobs do Glassdoor Brasil', !!gd && /glassdoor\.com\.br/.test(gd.loginUrl || '') && /glassdoor\.com\.br/.test(gd.jobsUrl || ''), `${gd?.loginUrl} | ${gd?.jobsUrl}`)
 check('Glassdoor com focus e passos do fluxo manual', !!gd && typeof gd.focus === 'string' && gd.focus.length > 0 && Array.isArray(gd.steps) && gd.steps.length >= 3 && /manual|candidatar/i.test(gd.steps.join(' ')), (gd?.steps || []).join(' | '))
-check('6 plataformas no total', PLATFORMS.length === 6, PLATFORMS.map((p) => p.id).join(','))
+check('7 plataformas no total', PLATFORMS.length === 7, PLATFORMS.map((p) => p.id).join(','))
 const gdAuto = AUTO_PLATFORMS.find((p) => p.id === 'glassdoor')
 check('Glassdoor em AUTO_PLATFORMS, manual (ready: false) e limite 5/dia', !!gdAuto && gdAuto.ready === false && gdAuto.limit === 5, JSON.stringify(gdAuto))
-check('AUTO_PLATFORMS com 6 plataformas', AUTO_PLATFORMS.length === 6, AUTO_PLATFORMS.map((p) => p.id).join(','))
+check('AUTO_PLATFORMS com 7 plataformas', AUTO_PLATFORMS.length === 7, AUTO_PLATFORMS.map((p) => p.id).join(','))
 
 // 2. Detecção por URL (funcional).
 check('detectPlatform: glassdoor.com', detectPlatform('https://www.glassdoor.com/job-listing/dev-123.htm') === 'glassdoor')

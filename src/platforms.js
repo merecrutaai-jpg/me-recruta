@@ -102,6 +102,20 @@ export const PLATFORMS = [
       'Registrar cada candidatura na aba Candidaturas',
     ],
   },
+  {
+    id: 'jobbol',
+    name: 'Jobbol',
+    color: 'bg-amber-600',
+    loginUrl: 'https://www.jobbol.com.br/login',
+    jobsUrl: 'https://www.jobbol.com.br/home-office',
+    focus: 'Vagas brasileiras com canal de home office; candidatura manual.',
+    steps: [
+      'Entrar no Jobbol e conferir o perfil de candidato com o currículo base',
+      'Buscar vagas home office por cargo (o link já vem com o filtro remoto)',
+      'Candidatar com o PDF do kit e responder as perguntas com as respostas prontas',
+      'Registrar cada candidatura na aba Candidaturas',
+    ],
+  },
 ]
 
 export const STATUS = ['Aguardando sua confirmação', 'Enviada', 'Em análise', 'Teste/Entrevista', 'Proposta', 'Recusada']

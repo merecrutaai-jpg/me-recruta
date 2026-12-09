@@ -28,12 +28,12 @@ const check = (name, cond, extra = '') => {
 const file = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf-8')
 
 // 1. O que `ready` significa: só o envio automático pela extensão.
-// Sólides e Glassdoor são as únicas com ready:false; as outras 4 têm.
+// Sólides, Glassdoor e Jobbol são as únicas com ready:false; as outras 4 têm.
 const byId = Object.fromEntries(AUTO_PLATFORMS.map((p) => [p.id, p]))
-check('são 6 plataformas em AUTO_PLATFORMS', AUTO_PLATFORMS.length === 6, String(AUTO_PLATFORMS.length))
-check('Sólides e Glassdoor são ready:false', byId.solides?.ready === false && byId.glassdoor?.ready === false)
+check('são 7 plataformas em AUTO_PLATFORMS', AUTO_PLATFORMS.length === 7, String(AUTO_PLATFORMS.length))
+check('Sólides, Glassdoor e Jobbol são ready:false', byId.solides?.ready === false && byId.glassdoor?.ready === false && byId.jobbol?.ready === false)
 check('Catho/LinkedIn/Indeed/Gupy são ready:true', ['catho', 'linkedin', 'indeed', 'gupy'].every((id) => byId[id]?.ready === true))
-check('manuais têm limite padrão 5', byId.solides?.limit === 5 && byId.glassdoor?.limit === 5)
+check('manuais têm limite padrão 5', byId.solides?.limit === 5 && byId.glassdoor?.limit === 5 && byId.jobbol?.limit === 5)
 
 // 2. O uso do dia já conta confirmações nas manuais (só o texto escondia).
 // Uma enviada da Sólides na fila e uma do Glassdoor nas registradas.

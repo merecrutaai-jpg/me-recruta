@@ -125,7 +125,7 @@ export default function Search({ resume, filters, setFilters, roles, setRoles, p
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="mb-3 text-sm text-slate-500">
             Buscas por {shown.terms.length} termo(s). Localidade e modalidade são aplicadas no LinkedIn e Indeed; salário mínimo e os demais filtros, ajuste na página de cada site.
-            {!!prefs?.lusofonoSearch && ' Escopo lusófono ligado: LinkedIn, Indeed e Glassdoor miram Portugal (prioritário); Gupy, Catho e Sólides continuam só no Brasil.'}
+            {!!prefs?.lusofonoSearch && ' Escopo lusófono ligado: LinkedIn, Indeed e Glassdoor miram Portugal (prioritário); Gupy, Catho, Sólides e Jobbol continuam só no Brasil.'}
           </p>
           <div className="space-y-3">
             {shown.terms.map((t) => (

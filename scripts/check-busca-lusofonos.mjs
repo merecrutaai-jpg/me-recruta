@@ -77,7 +77,8 @@ check('canSharePrompt aceita o texto lusófono', canSharePrompt({ share: () => {
 
 // 5. Links de busca: Brasil (padrão) intactos.
 const brLinks = byId(searchLinks('Engenheiro de Software', { city: 'Praia Grande', mode: 'remoto', easyApply: false }))
-check('BR: 6 links', Object.keys(brLinks).length === 6)
+check('BR: 7 links', Object.keys(brLinks).length === 7)
+check('BR: Jobbol em /home-office?cargo= (remoto, sem cidade)', brLinks.jobbol === 'https://www.jobbol.com.br/home-office?cargo=Engenheiro%20de%20Software', brLinks.jobbol || '')
 check('BR: LinkedIn com location=Brasil e f_WT=2 (remoto)',
   brLinks.linkedin.includes('location=Brasil') && brLinks.linkedin.includes('f_WT=2'))
 check('BR: Indeed em br.indeed.com com l=Remoto',
@@ -87,7 +88,8 @@ check('BR: Glassdoor no formato /Job/<slug>-jobs-SRCH_KO0,<n>.htm',
 
 // 6. Links de busca: escopo lusófono, remoto.
 const ptLinks = byId(searchLinks('Engenheiro de Software', { city: 'Praia Grande', mode: 'remoto', easyApply: false, lusofono: true }))
-check('PT: 6 links', Object.keys(ptLinks).length === 6)
+check('PT: 7 links', Object.keys(ptLinks).length === 7)
+check('PT: Jobbol igual ao BR (plataforma brasileira, só Brasil)', ptLinks.jobbol === brLinks.jobbol, ptLinks.jobbol || '')
 check('PT: LinkedIn com location=Portugal e f_WT=2 (remoto)',
   ptLinks.linkedin.includes('location=Portugal') && ptLinks.linkedin.includes('f_WT=2'))
 check('PT: LinkedIn sem location=Brasil', !ptLinks.linkedin.includes('Brasil'))

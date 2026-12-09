@@ -11,6 +11,12 @@ export const AUTO_PLATFORMS = [
   // 07/12/2026 (PR #17) provou que o Glassdoor bloqueia o servidor
   // (HTTP 403 + página de segurança anti-bot).
   { id: 'glassdoor', name: 'Glassdoor', ready: false, limit: 5 },
+  // Jobbol: só envio manual (kit + abrir a vaga), como Sólides/Glassdoor.
+  // Sem automação da extensão e sem busca no servidor: o probe de
+  // 09/12/2026 provou que o Jobbol bloqueia o datacenter (HTTP 403 +
+  // desafio Cloudflare "Just a moment..."), mas a busca funciona no
+  // navegador — canal /home-office aceita ?cargo= e já filtra remoto.
+  { id: 'jobbol', name: 'Jobbol', ready: false, limit: 5 },
 ]
 // Limites do dia para "Preparar fila": os configurados em Configurações
 // (auto.platforms), não os padrões de AUTO_PLATFORMS — a tela mostra os
