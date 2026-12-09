@@ -160,7 +160,7 @@ export default function App({ user, onSignOut }) {
           <ProfileAudit ext={ext} prefs={prefs} resume={resume} />
           <details className="mt-8"><summary className="cursor-pointer text-sm text-slate-600">Checklist geral por plataforma</summary><div className="mt-4"><Plan checks={checks} setChecks={setChecks} adaptation={adaptation} /></div></details>
         </>}
-        {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} />}
+        {tab === 'Gerar perfis' && <Generate resume={resume} prefs={prefs} skills={skills} setSkills={setSkills} result={gen} setResult={setGen} goTo={setTab} />}
         {tab === 'Habilidades' && <Skills skills={skills} setSkills={setSkills} />}
         {tab === 'Candidaturas' && <><ApplyQueue ext={ext} prefs={prefs} setPrefs={setPrefs} apps={apps} setApps={setApps} resume={resume} onEditBankAnswer={(label) => { setBankEdit(label); setTab('Configurações') }} /><div className="h-6" /><Applications apps={apps} setApps={setApps} excluded={exclusionList(prefs, resume).all} ext={ext} resume={resume} /></>}
         {tab === 'Currículo base' && <Resume resume={resume} setResume={setResume} reset={() => { setResume(''); setRoles([]); setPrefs((p) => ({ ...p, linkedinHasHistory: false })) }} />}

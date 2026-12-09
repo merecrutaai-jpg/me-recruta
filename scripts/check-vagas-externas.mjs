@@ -109,7 +109,7 @@ check('ui: add protege a vaga fictícia no import por link e por texto', /isTest
 check('ui: lista mostra o selo "por fora" no registro externo', /a\.externo && <span[^>]*>por fora<\/span>/.test(app))
 check('ui: relatório copiável marca o externo', /a\.externo \? ' · por fora' : ''/.test(app))
 check('ui: usageToday ignora registros externos no uso do dia', /!a\.externo/.test(qjs))
-check('ui: queueItem usa a mesma detecção de plataforma do registro externo', /platformFromUrl\(u\)/.test(aq) && /platformFromUrl\(link\)/.test(qjs))
+check('ui: queueItem usa a mesma detecção de plataforma do registro externo (12/2026: queueItem mudou para queue.js)', /platformFromUrl\(u\)/.test(qjs) && /platformFromUrl\(link\)/.test(qjs))
 
 console.log(failures ? `\n${failures} checagem(ns) falharam` : '\ncheck-vagas-externas: tudo certo')
 process.exit(failures ? 1 : 0)

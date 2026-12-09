@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { listFocus, generateFocus } from './kitApi'
-import { museSearchTerms } from './queue'
+import { museSearchTerms, BUSCAR_VAGAS_PEDIDO_KEY } from './queue'
+import { setLocal } from './supabase'
 import JobKit from './JobKit'
 import { tailor } from './tailor'
 import { buildKitPdf } from '../lib/pdf.js'
@@ -53,7 +54,7 @@ function CopyBtn({ text }) {
   )
 }
 
-export default function Generate({ resume, prefs, skills, setSkills, result, setResult }) {
+export default function Generate({ resume, prefs, skills, setSkills, result, setResult, goTo, onSearchRole }) {
   const [sample, setSample] = useState(undefined)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -79,6 +80,15 @@ export default function Generate({ resume, prefs, skills, setSkills, result, set
       .finally(() => { if (alive) setFocusLoaded(true) })
     return () => { alive = false }
   }, [])
+
+  // Buscar vagas (12/2026): ao lado de cada cargo com currículo criado, o
+  // botão leva a Candidaturas e pede a busca só daquele cargo. onSearchRole
+  // é opcional (para testes); sem ela, escreve o pedido (mesma chave que
+  // Candidaturas lê) e navega com goTo. Sem goTo, o botão não aparece.
+  const searchRole = onSearchRole || ((role) => {
+    setLocal(BUSCAR_VAGAS_PEDIDO_KEY, { role, at: new Date().toISOString() })
+    goTo?.('Candidaturas')
+  })
 
   const generateFocusKit = async (role) => {
     if (!resume.trim()) { setFocusErr('Cole seu currículo na aba "Currículo base" primeiro.'); return }
@@ -195,6 +205,11 @@ export default function Generate({ resume, prefs, skills, setSkills, result, set
                         <button onClick={() => generateFocusKit(role)} disabled={busy || !resume.trim()} title={resume.trim() ? 'Gera de novo só se o Currículo base mudou — senão devolve o currículo guardado' : 'Cole seu currículo na aba "Currículo base" primeiro.'} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50">
                           {busy ? 'Gerando…' : 'Atualizar'}
                         </button>
+                        {goTo && (
+                          <button onClick={() => searchRole(role)} title={`Buscar vagas novas de ${role} e iniciar uma nova fila em Candidaturas`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white">
+                            Buscar vagas
+                          </button>
+                        )}
                       </>
                     ) : (
                       <button onClick={() => generateFocusKit(role)} disabled={busy || !resume.trim()} title={resume.trim() ? `Gerar o currículo de ${role}` : 'Cole seu currículo na aba "Currículo base" primeiro.'} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">

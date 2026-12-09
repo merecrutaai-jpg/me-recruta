@@ -7,6 +7,8 @@
 // os dois modos leem e escrevem os mesmos registros e os mesmos estados.
 import { cleanText } from './text.js'
 import { AUTO_PLATFORMS, autoCfg } from './autoApply.js'
+import { allModes } from './workModes.js'
+import { excludedBy } from './exclusions.js'
 
 // Estados únicos da fila (plano, §4). Ordem de exibição nos filtros.
 export const QUEUE_STATUSES = ['fila', 'kit', 'aberta', 'enviada', 'nao-enviada', 'pulada', 'voce']
@@ -78,7 +80,7 @@ export function dedupeKey(item) {
   return `${normalizeUrl(item?.url || item?.id || '')}|${norm(item?.company || '')}|${norm(item?.title || '')}`
 }
 
-// Plataforma deduzida da URL (mesma regra do queueItem, em ApplyQueue.jsx).
+// Plataforma deduzida da URL (mesma regra do queueItem, abaixo).
 export function platformFromUrl(raw) {
   const u = normalizeUrl(raw)
   return /catho\.com\.br/.test(u) ? 'catho'
@@ -87,6 +89,19 @@ export function platformFromUrl(raw) {
     : /indeed\.com/.test(u) ? 'indeed'
     : /solides/.test(u) ? 'solides'
     : /glassdoor\.com/.test(u) ? 'glassdoor' : 'outra'
+}
+
+// Item da fila a partir de uma vaga achada (busca, Mercado, envio diário):
+// URL normalizada como id, plataforma deduzida da URL, status 'fila'.
+// queueId (Fase 3): o id da vaga no servidor (jobs.id). Sem ele a extensão
+// não consegue confirmar o envio pela API — o registro fica só local.
+// Antes vivia em ApplyQueue.jsx (12/2026: movido para cá, porque o helper
+// puro startSearchBatch — abaixo — também constrói itens; é puro: usa só
+// normalizeUrl + platformFromUrl).
+export function queueItem({ url, title, company, modes, platform, queueId }) {
+  const u = normalizeUrl(url)
+  const plat = platform || platformFromUrl(u)
+  return { id: u, url: u, title: String(title || '').trim() || u, company: String(company || '').trim(), modes: modes || [], platform: plat, status: 'fila', addedAt: new Date().toISOString(), ...(queueId ? { queueId } : {}) }
 }
 
 // Vaga fictícia de teste (nunca pode ser enviada): identificada por título +
@@ -501,6 +516,54 @@ export function markMuseSearchOpened(search, platformId, now = new Date()) {
   const base = search || { jobs: [], at: null, terms: [] }
   const at = now instanceof Date ? now.toISOString() : String(now || new Date().toISOString())
   return { ...base, platforms: { ...(base.platforms || {}), [platformId]: { searchedAt: at, found: null } } }
+}
+
+// Buscar vagas — nova fila (12/2026): a busca do Modo Muse inicia um lote
+// marcado dentro da fila única (não uma segunda fila). startSearchBatch
+// filtra as vagas achadas, nesta ordem — URL inválida/sem http(s) (fora,
+// sem contar); empresa excluída; vaga fictícia de teste; já na fila
+// (duplicada); já registrada em Candidaturas (já enviada) — constrói os
+// itens novos (queueItem + batchId/batchAt, com addedAt = hora do lote) e
+// devolve o resumo do lote. Sem item novo, items: [] e batch: null — não
+// se cria lote vazio. migrateQueue preserva campos desconhecidos, então
+// batchId/batchAt sobrevivem ao carregamento da fila; um item duplicado de
+// um existente não é recriado nem ganha marcador (upsertQueueItems mantém
+// o existente). Puro e testável em Node, como o resto deste módulo.
+export const BUSCAR_VAGAS_BATCH_KEY = 'er.buscarVagasBatch'
+export const BUSCAR_VAGAS_PEDIDO_KEY = 'er.buscarVagasPedido'
+export function startSearchBatch({ jobs = [], queue = [], apps = [], excluded = [], modes = [], terms = [], now } = {}) {
+  const at = now instanceof Date ? now.toISOString() : String(now || new Date().toISOString())
+  const id = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `bv-${Date.parse(at) || Date.now()}`
+  const skipped = { duplicadas: 0, excluidas: 0, jaEnviadas: 0, teste: 0 }
+  const seen = new Set()
+  const items = []
+  for (const j of jobs || []) {
+    const url = normalizeUrl(j?.url || '')
+    if (!/^https:\/\//.test(url)) continue
+    if (excludedBy(j?.company, excluded)) { skipped.excluidas++; continue }
+    if (isTestJob({ title: j?.name || j?.title, company: j?.company })) { skipped.teste++; continue }
+    const it = queueItem({ url, title: j?.name || j?.title, company: j?.company, modes: allModes(modes) ? [] : modes })
+    const key = dedupeKey(it)
+    if (seen.has(key) || (queue || []).some((x) => dedupeKey(x) === key)) { skipped.duplicadas++; continue }
+    if ((apps || []).some((a) => normalizeUrl(a.link || '') === url)) { skipped.jaEnviadas++; continue }
+    seen.add(key)
+    items.push({ ...it, batchId: id, batchAt: at, addedAt: at })
+  }
+  if (!items.length) return { items: [], batch: null, skipped }
+  return {
+    items,
+    batch: { id, at, terms: [...(terms || [])], found: (jobs || []).length, added: items.length, skipped },
+    skipped,
+  }
+}
+
+// Texto do lote: "Nova fila iniciada em 08/12 às 11:40 · 12 vagas novas".
+export function batchLabel(batch) {
+  if (!batch) return ''
+  const d = new Date(batch.at)
+  const when = Number.isNaN(d.getTime()) ? '' : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+  const n = Number(batch.added) || 0
+  return `Nova fila iniciada em ${when} · ${n} vaga${n !== 1 ? 's' : ''} nova${n !== 1 ? 's' : ''}`
 }
 
 // Resumo local de POST /api/queue/prepare (08/12/2026): compara a fila
